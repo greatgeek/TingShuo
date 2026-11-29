@@ -586,8 +586,10 @@ func clozeTarget(w word) string {
 	return w.Surface
 }
 
-// buildCloze 选一句能准确挖空的例句。先按可信度选出最高质量档，
-// 同档内若有多句，轮换避开上次用过的那句；质量绝不为了换句而降级。
+// buildCloze 选一句能准确挖空的例句。教材/生词本例句优先：只要有一句可用，
+// 原声片段就不进测试（只留作助记），避免影视原声喧宾夺主。随后在教材句里按
+// 可信度选出最高质量档，同档内若有多句，轮换避开上次用过的那句；
+// 质量绝不为了换句而降级。完全没有教材句时才用原声兜底。
 func buildCloze(ctx context.Context, pool *pgxpool.Pool, userID string, w word, wantPick bool) *Quiz {
 	target := clozeTarget(w)
 	if target == "" {
@@ -596,20 +598,34 @@ func buildCloze(ctx context.Context, pool *pgxpool.Pool, userID string, w word, 
 	type cand struct {
 		row    sentRow
 		tokens []sentToken
+		score  int
+		clip   bool // 3wc = 影视原声片段
 	}
-	best := []cand{}
-	bestScore := scoreBad
+	all := []cand{}
+	hasTextbook := false
 	for _, sr := range pickSentences(ctx, pool, userID, w, target) {
 		tokens, sc := blankTokensScored(sr.Ruby, sr.Text, target, wordReading(w))
 		if tokens == nil {
 			continue
 		}
-		if sc > bestScore {
-			bestScore = sc
+		clip := sr.Src == "3wc"
+		if !clip {
+			hasTextbook = true
+		}
+		all = append(all, cand{sr, tokens, sc, clip})
+	}
+	best := []cand{}
+	bestScore := scoreBad
+	for _, c := range all {
+		if hasTextbook && c.clip {
+			continue
+		}
+		if c.score > bestScore {
+			bestScore = c.score
 			best = best[:0]
 		}
-		if sc == bestScore {
-			best = append(best, cand{sr, tokens})
+		if c.score == bestScore {
+			best = append(best, c)
 		}
 	}
 	if len(best) == 0 {
