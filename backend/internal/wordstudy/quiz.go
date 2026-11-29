@@ -469,6 +469,37 @@ func pickSentences(ctx context.Context, pool *pgxpool.Pool, userID string, w wor
 	return out
 }
 
+// pickPhrases 取 word_phrase 里 LLM 生成的短词组（动宾等常用搭配），
+// 给只有长句的词补一个简单语境。只保留含目标词且有译文的条目。
+func pickPhrases(ctx context.Context, pool *pgxpool.Pool, wordID, target string) []sentRow {
+	var payload []byte
+	if err := pool.QueryRow(ctx,
+		`SELECT payload FROM word_phrase WHERE word_id = $1`, wordID).Scan(&payload); err != nil {
+		return nil
+	}
+	var items []struct {
+		Text        string          `json:"text"`
+		Translation string          `json:"translation"`
+		Ruby        json.RawMessage `json:"ruby_tokens"`
+	}
+	if json.Unmarshal(payload, &items) != nil {
+		return nil
+	}
+	out := []sentRow{}
+	minLen := len([]rune(target)) + 2 // 词组要在目标词外带点上下文，别拿光秃秃复合词挖空
+	for _, it := range items {
+		if it.Translation == "" || len(it.Ruby) == 0 || !strings.Contains(it.Text, target) ||
+			len([]rune(it.Text)) < minLen {
+			continue
+		}
+		trans := it.Translation
+		out = append(out, sentRow{
+			Src: "wp", Key: "wp:" + it.Text, Text: it.Text, Ruby: it.Ruby, Trans: &trans,
+		})
+	}
+	return out
+}
+
 // lastSentence 上次答完时记录的例句 key；没记录返回空串。
 func lastSentence(ctx context.Context, pool *pgxpool.Pool, wordID string) string {
 	var key string
@@ -586,10 +617,11 @@ func clozeTarget(w word) string {
 	return w.Surface
 }
 
-// buildCloze 选一句能准确挖空的例句。教材/生词本例句优先：只要有一句可用，
-// 原声片段就不进测试（只留作助记），避免影视原声喧宾夺主。随后在教材句里按
-// 可信度选出最高质量档，同档内若有多句，轮换避开上次用过的那句；
-// 质量绝不为了换句而降级。完全没有教材句时才用原声兜底。
+// buildCloze 选一句能准确挖空的例句。教材/生词本例句优先：只要有可用句，
+// 原声片段就不进测试（只留作助记），避免影视原声喧宾夺主。质量档永远优先
+// （保证挖空位置准确）；同档内按简洁程度取舍：≤16 字教材句 → ≤24 字教材句
+// → word_phrase 的 LLM 短词组（动宾等常用搭配）→ 长教材句；都没有才用原声
+// 兜底。同档同来源的多句轮换避开上次用过的那句，质量绝不为换句而降级。
 func buildCloze(ctx context.Context, pool *pgxpool.Pool, userID string, w word, wantPick bool) *Quiz {
 	target := clozeTarget(w)
 	if target == "" {
@@ -599,37 +631,70 @@ func buildCloze(ctx context.Context, pool *pgxpool.Pool, userID string, w word, 
 		row    sentRow
 		tokens []sentToken
 		score  int
-		clip   bool // 3wc = 影视原声片段
 	}
-	all := []cand{}
-	hasTextbook := false
-	for _, sr := range pickSentences(ctx, pool, userID, w, target) {
+	textbook := []cand{}
+	phrases := []cand{}
+	clips := []cand{}
+	add := func(sr sentRow, dst *[]cand) {
 		tokens, sc := blankTokensScored(sr.Ruby, sr.Text, target, wordReading(w))
 		if tokens == nil {
-			continue
+			return
 		}
-		clip := sr.Src == "3wc"
-		if !clip {
-			hasTextbook = true
-		}
-		all = append(all, cand{sr, tokens, sc, clip})
+		*dst = append(*dst, cand{sr, tokens, sc})
 	}
-	best := []cand{}
-	bestScore := scoreBad
-	for _, c := range all {
-		if hasTextbook && c.clip {
-			continue
+	for _, sr := range pickSentences(ctx, pool, userID, w, target) {
+		if sr.Src == "3wc" {
+			add(sr, &clips)
+		} else {
+			add(sr, &textbook)
 		}
-		if c.score > bestScore {
-			bestScore = c.score
-			best = best[:0]
+	}
+	for _, sr := range pickPhrases(ctx, pool, w.ID, target) {
+		add(sr, &phrases)
+	}
+
+	topBand := func(list []cand) []cand {
+		best := []cand{}
+		bestScore := scoreBad
+		for _, c := range list {
+			if c.score > bestScore {
+				bestScore = c.score
+				best = best[:0]
+			}
+			if c.score == bestScore {
+				best = append(best, c)
+			}
 		}
-		if c.score == bestScore {
-			best = append(best, c)
-		}
+		return best
+	}
+	best := topBand(append(append([]cand{}, textbook...), phrases...))
+	if len(best) == 0 {
+		best = topBand(clips)
 	}
 	if len(best) == 0 {
 		return nil
+	}
+	// 简洁优先：只在同质量档里收窄轮换池，绝不因为长度换掉质量档。
+	isTB := func(c cand) bool { return c.row.Src != "wp" && c.row.Src != "3wc" }
+	if len(best) > 1 {
+		tiers := []func(cand) bool{
+			func(c cand) bool { return isTB(c) && len([]rune(c.row.Text)) <= 16 },
+			func(c cand) bool { return isTB(c) && len([]rune(c.row.Text)) <= 24 },
+			func(c cand) bool { return c.row.Src == "wp" },
+			isTB,
+		}
+		for _, keep := range tiers {
+			tier := make([]cand, 0, len(best))
+			for _, c := range best {
+				if keep(c) {
+					tier = append(tier, c)
+				}
+			}
+			if len(tier) > 0 {
+				best = tier
+				break
+			}
+		}
 	}
 	pick := best[0]
 	if len(best) > 1 {
