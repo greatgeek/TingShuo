@@ -3432,6 +3432,7 @@ function renderNbStrip() {
   $('nb-pod-btn').hidden = shared;
   $('nb-copy-btn').hidden = shared || !dir;
   $('nb-export-btn').hidden = shared || !dir;
+  $('nb-feed-btn').hidden = shared || !dir;
   $('nb-test-btn').hidden = shared || !dir;
   $('nb-gra-btn').hidden = shared || !nbGrammarLessonNo();
   $('nb-play-cfg').hidden = shared;
@@ -9111,6 +9112,7 @@ document.addEventListener('click', e => {
 $('nb-play-cfg').onclick = (e) => { e.stopPropagation(); openNbCfg(); };
 $('nb-copy-btn').onclick = (e) => { e.stopPropagation(); nbCopyAll(); };
 $('nb-export-btn').onclick = (e) => { e.stopPropagation(); nbExportAll(); };
+$('nb-feed-btn').onclick = (e) => { e.stopPropagation(); wsfeedOpen(); };
 $('nb-test-btn').onclick = (e) => { e.stopPropagation(); nbStartTest(); };
 $('nb-gra-btn').onclick = (e) => {
   e.stopPropagation();
@@ -9344,4 +9346,284 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('nb-new-mask').style.display !== 'none') nbNewCancel();
 });
 $('ai-q').addEventListener('keydown', e => { if (e.key === 'Enter') aiSend(); });
+// ============ 刷视频（影视原声 + 字幕卡片流） ============
+// 一滑一条原声片段：滑到就播，日文字幕高亮目标词 + 中文译文；只磨耳朵，不动背词进度。
+const WSF = {
+  dirId: '', dirName: '', items: [], idx: 0, unlocked: false,
+  pending: 0, missing: 0, words: 0, withClips: 0,
+  busy: false, pollTimer: 0, scrollRAF: 0, lastSeg: '',
+};
+
+function wsfKey() { return 'ts_wsfeed_' + WSF.dirId; }
+
+// 目标词高亮按 rune 偏移切，避免 UTF-16 代理对把位置切错（生僻字/扩展汉字）
+function wsfJaHTML(text, start, end) {
+  const rs = Array.from(text || '');
+  if (!(start >= 0 && end > start && end <= rs.length)) return esc(text || '');
+  return esc(rs.slice(0, start).join('')) +
+    '<mark>' + esc(rs.slice(start, end).join('')) + '</mark>' +
+    esc(rs.slice(end).join(''));
+}
+
+function wsfCardHTML(c, i) {
+  return `<section class="wscard" data-i="${i}" data-seg="${escAttr(c.segment_id)}" data-video="${escAttr(c.video_url)}">
+    ${c.image_url ? `<div class="wscard-bg" style="background-image:url('${escAttr(c.image_url)}')"></div>` : ''}
+    <video playsinline webkit-playsinline x5-playsinline loop preload="none"${c.image_url ? ` poster="${escAttr(c.image_url)}"` : ''}></video>
+    <div class="wscard-shade"></div>
+    <div class="wscard-word">${esc(c.surface)}${c.reading ? `<span>${esc(c.reading)}</span>` : ''}<em>${c.clip_index}/${c.clip_total}</em></div>
+    <div class="wscard-subs">
+      <p class="wscard-ja">${wsfJaHTML(c.text_ja, c.match_start, c.match_end)}</p>
+      ${c.text_zh ? `<p class="wscard-zh">${esc(c.text_zh)}</p>` : ''}
+    </div>
+    <div class="wscard-paused"><svg viewBox="0 0 24 24"><rect x="6" y="4.5" width="4.2" height="15" rx="1.6" fill="currentColor"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.6" fill="currentColor"/></svg></div>
+  </section>`;
+}
+
+async function wsfeedOpen() {
+  if (!NB_CURDIR || NB_SHARE || !$('wsfeed').hidden) return;
+  try { stopPlay(); } catch (e) {}
+  try { nbPlayStop(); } catch (e) {}
+  try { clipStopAll(); } catch (e) {}
+  try { lpodStop(true); } catch (e) {}
+  try { podStopAudio(); } catch (e) {}
+  WSF.dirId = NB_CURDIR;
+  WSF.dirName = nbDirPath(NB_CURDIR) || '本课';
+  WSF.items = []; WSF.idx = 0; WSF.unlocked = false; WSF.busy = false;
+  WSF.pending = 0; WSF.missing = 0; WSF.words = 0; WSF.withClips = 0;
+  WSF.lastSeg = '';
+  $('wsfeed-gate-title').textContent = WSF.dirName;
+  $('wsfeed-gate-sub').textContent = '加载中…';
+  $('wsfeed-start').disabled = true;
+  $('wsfeed-gate').hidden = false;
+  $('wsfeed-empty').hidden = true;
+  $('wsfeed-crumb').textContent = '';
+  $('wsfeed-more').hidden = true;
+  $('wsfeed').hidden = false;
+  $('wsfeed-scroll').classList.add('locked');
+  $('wsfeed-scroll').scrollTop = 0;
+  document.body.classList.add('wsfeed-on');
+  await wsfLoad(false);
+}
+
+async function wsfLoad(resume) {
+  const dirId = WSF.dirId;
+  if (!dirId) return;
+  try {
+    const r = await api('/notebooks/dir/' + dirId + '/feed');
+    if (WSF.dirId !== dirId || $('wsfeed').hidden) return; // 加载期间切走/关掉了
+    WSF.items = r.items || [];
+    WSF.pending = r.pending || 0;
+    WSF.missing = r.missing || 0;
+    WSF.words = r.words || 0;
+    WSF.withClips = r.with_clips || 0;
+    wsfRender(resume);
+  } catch (e) {
+    if (WSF.dirId !== dirId || $('wsfeed').hidden) return;
+    $('wsfeed-gate-sub').textContent = '加载失败：' + e.message;
+    $('wsfeed-start').disabled = true;
+    $('wsfeed-empty').hidden = false;
+    $('wsfeed-empty').textContent = '加载失败：' + e.message;
+  }
+}
+
+function wsfRender(resume) {
+  const sc = $('wsfeed-scroll');
+  const gate = $('wsfeed-gate');
+  const empty = $('wsfeed-empty');
+  const start = $('wsfeed-start');
+  const more = $('wsfeed-more');
+  const n = WSF.items.length;
+  if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
+  sc.querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
+  sc.innerHTML = WSF.items.map(wsfCardHTML).join('');
+  $('wsfeed-crumb').textContent = '';
+  $('wsfeed-more').hidden = true;
+
+  const info = `${WSF.words} 个词 · ${WSF.withClips} 个有原声 · ${n} 张卡片` +
+    (WSF.pending > 0 ? ` · 正在补 ${WSF.pending} 个词` : (WSF.missing > 0 ? ` · ${WSF.missing} 个词暂无原声` : ''));
+  $('wsfeed-gate-sub').textContent = n ? info : (WSF.pending > 0 ? '正在为这课的词找原声，稍等…' : '这课暂时没有可刷的原声');
+
+  if (!n) {
+    gate.hidden = true;
+    empty.hidden = false;
+    empty.textContent = WSF.pending > 0
+      ? '正在为这课的词找原声…补到后会自动出现，先别离开。'
+      : (WSF.missing > 0 ? '这课的词暂时都没找到合适的原声。' : '这个目录还没有词。');
+    if (WSF.pending > 0) WSF.pollTimer = setTimeout(() => wsfLoad(true), 4000);
+    return;
+  }
+  empty.hidden = true;
+  gate.hidden = WSF.unlocked;
+  sc.classList.toggle('locked', !WSF.unlocked);
+
+  let idx = 0;
+  if (resume && WSF.lastSeg) {
+    const k = WSF.items.findIndex(x => x.segment_id === WSF.lastSeg);
+    idx = k >= 0 ? k : Math.min(Math.max(WSF.idx, 0), n - 1);
+  } else {
+    const saved = parseInt(localStorage.getItem(wsfKey()) || '0', 10);
+    if (saved > 0 && saved < n) idx = saved;
+  }
+  WSF.idx = -1;
+  sc.scrollTop = idx * sc.clientHeight;
+  wsfSetActive(idx);
+  start.disabled = false;
+  if (WSF.pending > 0) {
+    more.hidden = false;
+    more.textContent = `补原声中 ${WSF.pending} · 刷新`;
+  }
+}
+
+function wsfSetActive(i) {
+  const sc = $('wsfeed-scroll');
+  const cards = sc.querySelectorAll('.wscard');
+  if (!cards.length) return;
+  i = Math.max(0, Math.min(cards.length - 1, i));
+  const prev = WSF.idx;
+  if (prev >= 0 && prev !== i && cards[prev]) {
+    const pv = cards[prev].querySelector('video');
+    if (pv) {
+      pv.pause();
+      try { pv.currentTime = 0; } catch (e) {}
+    }
+    cards[prev].classList.remove('wscard-active', 'paused');
+  }
+  WSF.idx = i;
+  const card = cards[i];
+  card.classList.add('wscard-active');
+  try { localStorage.setItem(wsfKey(), String(i)); } catch (e) {}
+  const it = WSF.items[i];
+  $('wsfeed-crumb').textContent = `${WSF.dirName} · ${i + 1}/${cards.length}` + (it ? ` · ${it.surface}` : '');
+  wsfPrefetch(i);
+  if (WSF.unlocked) wsfPlay(i);
+}
+
+function wsfPrefetch(i) {
+  const cards = $('wsfeed-scroll').querySelectorAll('.wscard');
+  for (const k of [i, i + 1]) {
+    const card = cards[k];
+    if (!card) continue;
+    const v = card.querySelector('video');
+    if (v && !v.getAttribute('src') && card.dataset.video) v.src = card.dataset.video;
+  }
+}
+
+function wsfPlay(i) {
+  const card = $('wsfeed-scroll').querySelector(`.wscard[data-i="${i}"]`);
+  if (!card) return;
+  wsfPrefetch(i);
+  const v = card.querySelector('video');
+  if (!v) return;
+  card.classList.remove('paused');
+  try {
+    const p = v.play();
+    if (p && typeof p.catch === 'function') p.catch(() => card.classList.add('paused'));
+  } catch (e) {
+    card.classList.add('paused');
+  }
+}
+
+function wsfOnScroll() {
+  if (WSF.scrollRAF) return;
+  WSF.scrollRAF = requestAnimationFrame(() => {
+    WSF.scrollRAF = 0;
+    const sc = $('wsfeed-scroll');
+    if (!sc || $('wsfeed').hidden) return;
+    const h = sc.clientHeight || 1;
+    const i = Math.round(sc.scrollTop / h);
+    if (i !== WSF.idx) wsfSetActive(i);
+  });
+}
+
+function wsfStart() {
+  if (!WSF.items.length) return;
+  WSF.unlocked = true;
+  $('wsfeed-gate').hidden = true;
+  $('wsfeed-scroll').classList.remove('locked');
+  wsfPlay(WSF.idx);
+}
+
+function wsfClose() {
+  if ($('wsfeed').hidden) return;
+  if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
+  $('wsfeed').querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
+  $('wsfeed').hidden = true;
+  document.body.classList.remove('wsfeed-on');
+  WSF.dirId = ''; WSF.items = []; WSF.unlocked = false; WSF.busy = false;
+}
+
+async function wsfMore() {
+  if (!WSF.dirId || WSF.busy) return;
+  WSF.lastSeg = (WSF.items[WSF.idx] || {}).segment_id || '';
+  WSF.busy = true;
+  await wsfLoad(true);
+  WSF.busy = false;
+}
+
+function wsfToggleCurrent() {
+  const card = $('wsfeed-scroll').querySelector('.wscard.wscard-active');
+  if (!card) return;
+  const v = card.querySelector('video');
+  if (!v) return;
+  if (v.paused) {
+    card.classList.remove('paused');
+    v.play().catch(() => card.classList.add('paused'));
+  } else {
+    v.pause();
+    card.classList.add('paused');
+  }
+}
+
+$('wsfeed-scroll').addEventListener('scroll', wsfOnScroll, { passive: true });
+$('wsfeed-scroll').addEventListener('click', (e) => {
+  if (!WSF.unlocked) return;
+  const card = e.target.closest('.wscard');
+  if (!card) return;
+  const v = card.querySelector('video');
+  if (!v) return;
+  if (v.paused) {
+    card.classList.remove('paused');
+    v.play().catch(() => card.classList.add('paused'));
+  } else {
+    v.pause();
+    card.classList.add('paused');
+  }
+});
+$('wsfeed-scroll').addEventListener('error', (e) => {
+  const v = e.target;
+  if (v && v.tagName === 'VIDEO') {
+    const card = v.closest('.wscard');
+    if (card) card.classList.add('verr');
+  }
+}, true);
+$('wsfeed-close').onclick = wsfClose;
+$('wsfeed-start').onclick = wsfStart;
+$('wsfeed-more').onclick = wsfMore;
+addEventListener('resize', () => {
+  if ($('wsfeed').hidden) return;
+  const sc = $('wsfeed-scroll');
+  sc.scrollTop = WSF.idx * sc.clientHeight;
+});
+addEventListener('keydown', (e) => {
+  if ($('wsfeed').hidden) return;
+  if (e.key === 'Escape') {
+    e.preventDefault(); e.stopPropagation();
+    wsfClose();
+    return;
+  }
+  if (!WSF.unlocked) return;
+  if (e.code === 'Space') {
+    e.preventDefault(); e.stopPropagation();
+    wsfToggleCurrent();
+  } else if (e.key === 'ArrowDown' || e.key === 'PageDown') {
+    e.preventDefault(); e.stopPropagation();
+    const sc = $('wsfeed-scroll');
+    sc.scrollTo({ top: (WSF.idx + 1) * sc.clientHeight, behavior: 'smooth' });
+  } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
+    e.preventDefault(); e.stopPropagation();
+    const sc = $('wsfeed-scroll');
+    sc.scrollTo({ top: (WSF.idx - 1) * sc.clientHeight, behavior: 'smooth' });
+  }
+}, true);
+
 if (TOKEN) afterLogin(); else { $('userchip').textContent = '未登录'; go('login'); }

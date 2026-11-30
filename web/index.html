@@ -434,6 +434,9 @@
         <button class="btn ghost nb-icon" id="nb-export-btn" title="导出本单元词和句子（txt + csv）" aria-label="导出本单元">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
         </button>
+        <button class="btn ghost nb-icon nb-feed" id="nb-feed-btn" title="刷视频：影视原声 + 字幕，一滑一条" aria-label="刷视频">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="m10 9 5 3-5 3V9Z"/></svg>
+        </button>
         <button class="btn ghost nb-icon nb-test" id="nb-test-btn" title="测试本目录全部词（句子挖空为主）" aria-label="测试本目录">测</button>
         <button class="btn ghost nb-icon" id="nb-gra-btn" title="本课语法点与例句" aria-label="本课语法" hidden>法</button>
         <div class="nb-play-group" id="nb-play-group">
@@ -713,6 +716,25 @@
     <span class="lpod-time" id="lpod-time">0:00 / 0:00</span>
     <audio id="lpod-audio" preload="metadata"></audio>
   </div>
+</div>
+<!-- 刷视频：影视原声 + 字幕卡片流（全屏竖滑） -->
+<div class="wsfeed" id="wsfeed" hidden>
+  <div class="wsfeed-scroll locked" id="wsfeed-scroll"></div>
+  <div class="wsfeed-hud">
+    <button class="wsfeed-close" id="wsfeed-close" type="button" aria-label="退出刷视频">✕</button>
+    <div class="wsfeed-crumb" id="wsfeed-crumb"></div>
+    <button class="wsfeed-more" id="wsfeed-more" type="button" hidden></button>
+  </div>
+  <div class="wsfeed-gate" id="wsfeed-gate">
+    <div class="wsfeed-gate-box">
+      <p class="wsfeed-kicker">影视原声 · 刷视频</p>
+      <h2 id="wsfeed-gate-title">刷视频</h2>
+      <p class="wsfeed-gate-sub" id="wsfeed-gate-sub">加载中…</p>
+      <button class="btn accent wsfeed-start" id="wsfeed-start" type="button" disabled>开始</button>
+      <p class="hint">点一下解锁声音，之后滑到哪张播哪张</p>
+    </div>
+  </div>
+  <div class="wsfeed-empty" id="wsfeed-empty" hidden></div>
 </div>
 <script src="js/ruby-splits.js"></script>
 <script src="js/app.js"></script>

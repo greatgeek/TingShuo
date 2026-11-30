@@ -3035,3 +3035,135 @@ body.rec-playing #sc-recite-play { padding-bottom: 104px; }
   .dict-surface { font-size: 22px; }
   .dict-card { padding: 14px; }
 }
+
+/* ============ 刷视频（影视原声 + 字幕卡片流） ============ */
+body.wsfeed-on { overflow: hidden; }
+.wsfeed {
+  position: fixed; inset: 0; z-index: 96;
+  background: #05060a; color: #fff;
+  display: flex; flex-direction: column;
+}
+.wsfeed[hidden] { display: none; }
+.wsfeed-scroll {
+  flex: 1; min-height: 0;
+  overflow-y: auto; overflow-x: hidden;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.wsfeed-scroll::-webkit-scrollbar { display: none; }
+.wsfeed-scroll.locked { overflow: hidden; }
+.wscard {
+  position: relative; height: 100%;
+  scroll-snap-align: start; scroll-snap-stop: always;
+  display: flex; align-items: center; justify-content: center;
+  background: #000; overflow: hidden;
+  touch-action: manipulation;
+  user-select: none;
+}
+.wscard-bg {
+  position: absolute; inset: -24px;
+  background-size: cover; background-position: center;
+  filter: blur(28px) brightness(.4) saturate(1.12);
+  pointer-events: none;
+}
+.wscard video {
+  position: relative; z-index: 1;
+  width: 100%; height: 100%; display: block;
+  object-fit: contain; background: transparent;
+}
+.wscard-shade {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 46%; z-index: 2;
+  background: linear-gradient(to top, rgba(0,0,0,.86), rgba(0,0,0,0));
+  pointer-events: none;
+}
+.wscard-word {
+  position: absolute; z-index: 3; top: calc(env(safe-area-inset-top, 0px) + 64px); left: 16px;
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 12px; border-radius: 999px;
+  background: rgba(10,12,18,.62); backdrop-filter: blur(8px);
+  font-size: 15px; font-weight: 600;
+}
+.wscard-word span { font-size: 12px; font-weight: 400; opacity: .75; }
+.wscard-word em { font-style: normal; font-size: 11px; opacity: .6; }
+.wscard-subs {
+  position: absolute; z-index: 3; left: 0; right: 0;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 34px);
+  padding: 0 18px; text-align: center; pointer-events: none;
+}
+.wscard-ja {
+  margin: 0 auto 10px; max-width: 720px;
+  font-size: 22px; line-height: 1.5; font-weight: 600;
+  text-shadow: 0 1px 3px rgba(0,0,0,.9);
+}
+.wscard-ja mark { background: none; color: #ffd25e; }
+.wscard-zh {
+  margin: 0 auto; max-width: 720px;
+  font-size: 15px; line-height: 1.45; color: rgba(255,255,255,.82);
+  text-shadow: 0 1px 3px rgba(0,0,0,.9);
+}
+.wscard-paused {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  pointer-events: none; opacity: 0; transition: opacity .15s;
+}
+.wscard-paused svg { width: 64px; height: 64px; color: #fff; opacity: .85; filter: drop-shadow(0 2px 10px rgba(0,0,0,.7)); }
+.wscard.paused .wscard-paused { opacity: 1; }
+.wscard.verr::after {
+  content: '视频加载失败，滑到下一条';
+  position: absolute; left: 0; right: 0; top: 50%;
+  transform: translateY(-50%);
+  text-align: center; font-size: 14px; color: rgba(255,255,255,.7);
+}
+.wsfeed-hud {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 5;
+  display: flex; align-items: center; gap: 10px;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 10px;
+  pointer-events: none;
+}
+.wsfeed-hud > * { pointer-events: auto; }
+.wsfeed-close {
+  width: 36px; height: 36px; flex: none;
+  border: 0; border-radius: 50%;
+  background: rgba(10,12,18,.58); color: #fff;
+  font-size: 15px; line-height: 1; cursor: pointer;
+}
+.wsfeed-crumb {
+  flex: 1; min-width: 0;
+  font-size: 13px; color: rgba(255,255,255,.8);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0,0,0,.9);
+}
+.wsfeed-more {
+  flex: none;
+  border: 1px solid rgba(255,255,255,.28);
+  background: rgba(10,12,18,.58); color: #fff;
+  border-radius: 999px; font-size: 12px; padding: 6px 12px; cursor: pointer;
+}
+.wsfeed-more[hidden] { display: none; }
+.wsfeed-gate {
+  position: absolute; inset: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  background: rgba(4,6,10,.74);
+  backdrop-filter: blur(6px);
+}
+.wsfeed-gate[hidden] { display: none; }
+.wsfeed-gate-box { width: min(360px, 100%); text-align: center; }
+.wsfeed-kicker { margin: 0 0 10px; font-size: 12px; letter-spacing: .2em; color: #ffd25e; }
+.wsfeed-gate-box h2 { margin: 0 0 8px; font-size: 22px; color: #fff; }
+.wsfeed-gate-sub { margin: 0 0 22px; font-size: 14px; color: rgba(255,255,255,.72); }
+.wsfeed-start { width: 100%; padding: 14px; font-size: 17px; }
+.wsfeed-gate-box .hint { margin-top: 14px; color: rgba(255,255,255,.55); }
+.wsfeed-empty {
+  position: absolute; inset: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: center;
+  padding: 32px; text-align: center;
+  font-size: 15px; line-height: 1.7; color: rgba(255,255,255,.75);
+}
+.wsfeed-empty[hidden] { display: none; }
+@media (max-width: 640px) {
+  .wscard-ja { font-size: 19px; }
+  .wscard-zh { font-size: 14px; }
+  .wscard-word { top: calc(env(safe-area-inset-top, 0px) + 58px); }
+}
