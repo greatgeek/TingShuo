@@ -9353,7 +9353,30 @@ const WSF = {
   pending: 0, missing: 0, words: 0, withClips: 0,
   busy: false, pollTimer: 0, scrollRAF: 0, lastSeg: '',
   wordStarts: [], swipeSuppress: 0,
+  lastScrollAt: 0, lastTouchAt: 0, playTimer: 0, resumeOnShow: false, vpAnchor: -1,
 };
+
+// 每条卡片的稳定身份，重建时按它找回来，避免「按序号」错位
+function wsfSegKey(it) { return it ? (it.word_id + '|' + it.segment_id) : ''; }
+
+// 上次看到的位置：{i, seg}；兼容老的纯数字格式
+function wsfSavedPos() {
+  try {
+    const raw = localStorage.getItem(wsfKey()) || '';
+    if (raw.charAt(0) === '{') {
+      const o = JSON.parse(raw);
+      return { i: o.i | 0, seg: o.seg || '' };
+    }
+    const i = parseInt(raw, 10) || 0;
+    return { i: i > 0 ? i : 0, seg: '' };
+  } catch (e) { return { i: 0, seg: '' }; }
+}
+
+// 卡片在滚动内容里的像素位置（不依赖 clientHeight，视口高度变化后依然正确）
+function wsfCardOffset(card, sc) {
+  sc = sc || $('wsfeed-scroll');
+  return card.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+}
 
 function wsfKey() { return 'ts_wsfeed_' + WSF.dirId; }
 
@@ -9412,14 +9435,28 @@ async function wsfeedOpen() {
 async function wsfLoad(resume) {
   const dirId = WSF.dirId;
   if (!dirId) return;
+  // 手势/惯性中不重建卡片，落定后再拉，避免脚下换片
+  if (resume && (wsfTouch || Date.now() - WSF.lastScrollAt < 500)) {
+    if (WSF.pollTimer) clearTimeout(WSF.pollTimer);
+    WSF.pollTimer = setTimeout(() => wsfLoad(true), 800);
+    return;
+  }
+  const oldItems = WSF.items;
+  const anchor = resume ? (WSF.lastSeg || wsfSegKey(oldItems[WSF.idx])) : '';
+  WSF.lastSeg = '';
   try {
     const r = await api('/notebooks/dir/' + dirId + '/feed');
     if (WSF.dirId !== dirId || $('wsfeed').hidden) return; // 加载期间切走/关掉了
-    WSF.items = r.items || [];
+    const items = r.items || [];
+    const same = resume && items.length === oldItems.length &&
+      items.every((x, k) => wsfSegKey(x) === wsfSegKey(oldItems[k]));
+    WSF.items = items;
     WSF.pending = r.pending || 0;
     WSF.missing = r.missing || 0;
     WSF.words = r.words || 0;
     WSF.withClips = r.with_clips || 0;
+    if (same) { wsfUpdateMore(); return; } // 没新片就只更新状态，不动画面
+    WSF.lastSeg = anchor;
     wsfRender(resume);
   } catch (e) {
     if (WSF.dirId !== dirId || $('wsfeed').hidden) return;
@@ -9430,14 +9467,43 @@ async function wsfLoad(resume) {
   }
 }
 
+// 刷新「补原声中/暂无原声」状态和轮询，不动卡片
+function wsfUpdateMore() {
+  if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
+  const n = WSF.items.length;
+  const more = $('wsfeed-more');
+  const info = `${WSF.words} 个词 · ${WSF.withClips} 个有原声 · ${n} 张卡片` +
+    (WSF.pending > 0 ? ` · 正在补 ${WSF.pending} 个词` : (WSF.missing > 0 ? ` · ${WSF.missing} 个词暂无原声` : ''));
+  $('wsfeed-gate-sub').textContent = n ? info : (WSF.pending > 0 ? '正在为这课的词找原声，稍等…' : '这课暂时没有可刷的原声');
+  if (n && WSF.pending > 0) {
+    more.hidden = false;
+    more.textContent = `补原声中 ${WSF.pending} · 刷新`;
+  } else {
+    more.hidden = true;
+  }
+  if (!n) {
+    const empty = $('wsfeed-empty');
+    if (!empty.hidden) {
+      empty.textContent = WSF.pending > 0
+        ? '正在为这课的词找原声…补到后会自动出现，先别离开。'
+        : (WSF.missing > 0 ? '这课的词暂时都没找到合适的原声。' : '这个目录还没有词。');
+    }
+  }
+  if (WSF.pending > 0) WSF.pollTimer = setTimeout(() => wsfLoad(true), 4000);
+}
+
 function wsfRender(resume) {
   const sc = $('wsfeed-scroll');
   const gate = $('wsfeed-gate');
   const empty = $('wsfeed-empty');
   const start = $('wsfeed-start');
-  const more = $('wsfeed-more');
   const n = WSF.items.length;
   if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
+  // 重建前记住当前这条播到哪、是不是用户主动暂停的
+  const keepEl = sc.querySelector('.wscard.wscard-active');
+  const keepV = keepEl ? keepEl.querySelector('video') : null;
+  const keepT = keepV ? keepV.currentTime : 0;
+  const keepPaused = keepEl ? keepEl.classList.contains('paused') : false;
   sc.querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
   sc.innerHTML = WSF.items.map(wsfCardHTML).join('');
   WSF.wordStarts = [];
@@ -9448,17 +9514,10 @@ function wsfRender(resume) {
   $('wsfeed-crumb').textContent = '';
   $('wsfeed-more').hidden = true;
 
-  const info = `${WSF.words} 个词 · ${WSF.withClips} 个有原声 · ${n} 张卡片` +
-    (WSF.pending > 0 ? ` · 正在补 ${WSF.pending} 个词` : (WSF.missing > 0 ? ` · ${WSF.missing} 个词暂无原声` : ''));
-  $('wsfeed-gate-sub').textContent = n ? info : (WSF.pending > 0 ? '正在为这课的词找原声，稍等…' : '这课暂时没有可刷的原声');
-
   if (!n) {
     gate.hidden = true;
     empty.hidden = false;
-    empty.textContent = WSF.pending > 0
-      ? '正在为这课的词找原声…补到后会自动出现，先别离开。'
-      : (WSF.missing > 0 ? '这课的词暂时都没找到合适的原声。' : '这个目录还没有词。');
-    if (WSF.pending > 0) WSF.pollTimer = setTimeout(() => wsfLoad(true), 4000);
+    wsfUpdateMore();
     return;
   }
   empty.hidden = true;
@@ -9467,20 +9526,29 @@ function wsfRender(resume) {
 
   let idx = 0;
   if (resume && WSF.lastSeg) {
-    const k = WSF.items.findIndex(x => x.segment_id === WSF.lastSeg);
+    const k = WSF.items.findIndex(x => wsfSegKey(x) === WSF.lastSeg);
     idx = k >= 0 ? k : Math.min(Math.max(WSF.idx, 0), n - 1);
   } else {
-    const saved = parseInt(localStorage.getItem(wsfKey()) || '0', 10);
-    if (saved > 0 && saved < n) idx = saved;
+    const saved = wsfSavedPos();
+    const k = saved.seg ? WSF.items.findIndex(x => wsfSegKey(x) === saved.seg) : -1;
+    idx = k >= 0 ? k : Math.min(Math.max(saved.i, 0), n - 1);
   }
+  WSF.lastSeg = '';
+  const cards = sc.querySelectorAll('.wscard');
   WSF.idx = -1;
-  sc.scrollTop = idx * sc.clientHeight;
+  if (cards[idx]) sc.scrollTop = wsfCardOffset(cards[idx], sc);
   wsfSetActive(idx);
-  start.disabled = false;
-  if (WSF.pending > 0) {
-    more.hidden = false;
-    more.textContent = `补原声中 ${WSF.pending} · 刷新`;
+  if (resume && cards[idx]) {
+    const v = cards[idx].querySelector('video');
+    if (v && keepT > 0.3) { try { v.currentTime = keepT; } catch (e) {} }
+    if (keepPaused) {
+      cards[idx].classList.remove('flash');
+      cards[idx].classList.add('paused');
+      if (v) { try { v.pause(); } catch (e) {} }
+    }
   }
+  start.disabled = false;
+  wsfUpdateMore();
 }
 
 function wsfSetActive(i) {
@@ -9501,11 +9569,13 @@ function wsfSetActive(i) {
   WSF.idx = i;
   const card = cards[i];
   card.classList.add('wscard-active');
-  try { localStorage.setItem(wsfKey(), String(i)); } catch (e) {}
   const it = WSF.items[i];
+  try { localStorage.setItem(wsfKey(), JSON.stringify({ i, seg: wsfSegKey(it) })); } catch (e) {}
   $('wsfeed-crumb').textContent = `${WSF.dirName} · ${i + 1}/${cards.length}` + (it ? ` · ${it.surface}` : '');
   wsfPrefetch(i);
-  if (WSF.unlocked) wsfPlay(i);
+  // 滚动落定再起播，手指还带着惯性时不抢播
+  if (WSF.unlocked && Date.now() - WSF.lastScrollAt > 120) wsfPlay(i);
+  else if (WSF.unlocked) wsfSchedulePlay(200);
 }
 
 function wsfPrefetch(i) {
@@ -9543,19 +9613,47 @@ function wsfWordJump(dir) {
   const target = WSF.wordStarts[wi + dir];
   if (target === undefined) return;
   const sc = $('wsfeed-scroll');
-  sc.scrollTop = target * sc.clientHeight;
+  const card = sc.querySelectorAll('.wscard')[target];
+  if (card) sc.scrollTop = wsfCardOffset(card, sc);
   wsfSetActive(target);
+  if (WSF.unlocked) wsfPlay(target);
+}
+
+// 停手约 200ms 后才起播当前卡；用户主动暂停的卡不自动播
+function wsfSchedulePlay(delay) {
+  if (WSF.playTimer) clearTimeout(WSF.playTimer);
+  WSF.playTimer = setTimeout(() => {
+    WSF.playTimer = 0;
+    if ($('wsfeed').hidden || !WSF.unlocked) return;
+    if (wsfTouch || Date.now() - WSF.lastScrollAt < 150) return;
+    const card = $('wsfeed-scroll').querySelector('.wscard.wscard-active');
+    if (!card || card.classList.contains('paused')) return;
+    const v = card.querySelector('video');
+    if (v && v.paused) wsfPlay(WSF.idx);
+  }, delay || 200);
+}
+
+// 把指定卡片精确对齐到视口顶（默认当前卡），视口高度变化后用它复位
+function wsfRealign(keepIdx) {
+  const sc = $('wsfeed-scroll');
+  if (!sc || $('wsfeed').hidden) return;
+  const card = sc.querySelectorAll('.wscard')[keepIdx === undefined ? WSF.idx : keepIdx];
+  if (!card) return;
+  sc.scrollTop = wsfCardOffset(card, sc);
+  wsfSetActive(keepIdx === undefined ? WSF.idx : keepIdx);
 }
 
 function wsfOnScroll() {
+  WSF.lastScrollAt = Date.now();
   if (WSF.scrollRAF) return;
   WSF.scrollRAF = requestAnimationFrame(() => {
     WSF.scrollRAF = 0;
     const sc = $('wsfeed-scroll');
     if (!sc || $('wsfeed').hidden) return;
     const h = sc.clientHeight || 1;
-    const i = Math.round(sc.scrollTop / h);
+    const i = Math.max(0, Math.min(WSF.items.length - 1, Math.round(sc.scrollTop / h)));
     if (i !== WSF.idx) wsfSetActive(i);
+    wsfSchedulePlay(200);
   });
 }
 
@@ -9570,15 +9668,20 @@ function wsfStart() {
 function wsfClose() {
   if ($('wsfeed').hidden) return;
   if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
+  if (WSF.playTimer) { clearTimeout(WSF.playTimer); WSF.playTimer = 0; }
+  if (wsfVPTimer) { clearTimeout(wsfVPTimer); wsfVPTimer = 0; }
+  WSF.resumeOnShow = false; WSF.vpAnchor = -1; WSF.lastScrollAt = 0;
   $('wsfeed').querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
   $('wsfeed').hidden = true;
   document.body.classList.remove('wsfeed-on');
   WSF.dirId = ''; WSF.items = []; WSF.unlocked = false; WSF.busy = false;
+  WSF.lastSeg = '';
 }
 
 async function wsfMore() {
   if (!WSF.dirId || WSF.busy) return;
-  WSF.lastSeg = (WSF.items[WSF.idx] || {}).segment_id || '';
+  WSF.lastSeg = wsfSegKey(WSF.items[WSF.idx]);
+  WSF.lastScrollAt = 0; // 手动刷新优先，不吃「刚滑过」的防抖
   WSF.busy = true;
   await wsfLoad(true);
   WSF.busy = false;
@@ -9616,12 +9719,14 @@ function wsfToggleCurrent() {
 $('wsfeed-scroll').addEventListener('scroll', wsfOnScroll, { passive: true });
 let wsfTouch = null;
 $('wsfeed-scroll').addEventListener('touchstart', (e) => {
+  WSF.lastTouchAt = Date.now();
   wsfTouch = (!WSF.unlocked || e.touches.length !== 1) ? null
     : { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
 }, { passive: true });
-$('wsfeed-scroll').addEventListener('touchcancel', () => { wsfTouch = null; }, { passive: true });
+$('wsfeed-scroll').addEventListener('touchcancel', () => { wsfTouch = null; WSF.lastTouchAt = Date.now(); }, { passive: true });
 $('wsfeed-scroll').addEventListener('touchend', (e) => {
   if (!wsfTouch) return;
+  WSF.lastTouchAt = Date.now();
   const t = e.changedTouches[0];
   const dx = t.clientX - wsfTouch.x;
   const dy = t.clientY - wsfTouch.y;
@@ -9647,10 +9752,38 @@ $('wsfeed-scroll').addEventListener('error', (e) => {
 $('wsfeed-close').onclick = wsfClose;
 $('wsfeed-start').onclick = wsfStart;
 $('wsfeed-more').onclick = wsfMore;
-addEventListener('resize', () => {
+// 手机地址栏收/展等视口高度变化：等落定后把「同一张卡」复位，滑动手势中不打扰
+let wsfVPTimer = 0;
+function wsfOnViewportChange() {
   if ($('wsfeed').hidden) return;
-  const sc = $('wsfeed-scroll');
-  sc.scrollTop = WSF.idx * sc.clientHeight;
+  if (!wsfVPTimer) WSF.vpAnchor = WSF.idx;
+  clearTimeout(wsfVPTimer);
+  wsfVPTimer = setTimeout(() => {
+    wsfVPTimer = 0;
+    const anchor = WSF.vpAnchor;
+    WSF.vpAnchor = -1;
+    if (wsfTouch || Date.now() - WSF.lastScrollAt < 250) return;
+    if (anchor >= 0) wsfRealign(anchor);
+  }, 180);
+}
+addEventListener('resize', wsfOnViewportChange);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', wsfOnViewportChange);
+addEventListener('pageshow', (e) => { if (e.persisted) wsfOnViewportChange(); });
+
+// 切后台：主动暂停并记住原来在播；切回来：对齐到同一张卡并恢复播放
+document.addEventListener('visibilitychange', () => {
+  if ($('wsfeed').hidden) return;
+  const card = $('wsfeed-scroll').querySelector('.wscard.wscard-active');
+  const v = card ? card.querySelector('video') : null;
+  if (document.hidden) {
+    WSF.resumeOnShow = WSF.unlocked && !!card && !card.classList.contains('paused');
+    if (v && !v.paused) { try { v.pause(); } catch (e) {} }
+    return;
+  }
+  wsfRealign();
+  const wantPlay = WSF.resumeOnShow || WSF.unlocked;
+  WSF.resumeOnShow = false;
+  if (wantPlay && card && !card.classList.contains('paused')) wsfPlay(WSF.idx);
 });
 addEventListener('keydown', (e) => {
   if ($('wsfeed').hidden) return;
