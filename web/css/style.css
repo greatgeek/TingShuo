@@ -3062,6 +3062,27 @@ body.wsfeed-on { overflow: hidden; }
   touch-action: pan-y pinch-zoom;
   user-select: none;
 }
+/* 左右滑换词：旧页先往滑动方向轻扫出，新页带微倾从另一侧滑入回正 */
+.wscard.wsj-out-next {
+  transform: translate3d(-26%, 0, 0) scale(.985); opacity: .45;
+  transition: transform .13s ease-in, opacity .13s ease-in;
+}
+.wscard.wsj-out-prev {
+  transform: translate3d(26%, 0, 0) scale(.985); opacity: .45;
+  transition: transform .13s ease-in, opacity .13s ease-in;
+}
+.wscard.wsj-enter-next {
+  transform: translate3d(30%, 0, 0) scale(.985) rotate(1.2deg); opacity: .35;
+  transition: none;
+}
+.wscard.wsj-enter-prev {
+  transform: translate3d(-30%, 0, 0) scale(.985) rotate(-1.2deg); opacity: .35;
+  transition: none;
+}
+.wscard.wsj-enter-run {
+  transform: none; opacity: 1;
+  transition: transform .26s cubic-bezier(.2, .7, .25, 1), opacity .2s ease-out;
+}
 .wscard-bg {
   position: absolute; inset: -24px;
   background-size: cover; background-position: center;

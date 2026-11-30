@@ -9353,7 +9353,7 @@ const WSF = {
   pending: 0, missing: 0, words: 0, withClips: 0,
   busy: false, pollTimer: 0, scrollRAF: 0, lastSeg: '',
   wordStarts: [], swipeSuppress: 0,
-  lastScrollAt: 0, lastTouchAt: 0, playTimer: 0, resumeOnShow: false, vpAnchor: -1,
+  lastScrollAt: 0, lastTouchAt: 0, playTimer: 0, resumeOnShow: false, vpAnchor: -1, jumpAnim: false,
 };
 
 // 每条卡片的稳定身份，重建时按它找回来，避免「按序号」错位
@@ -9606,6 +9606,7 @@ function wsfPlay(i) {
 // 左右滑按词跳：dir=1 下一个词的第一条，dir=-1 上一个词的第一条；到头不动
 function wsfWordJump(dir) {
   if (!WSF.items.length || !WSF.wordStarts.length) return;
+  if (WSF.jumpAnim) return;
   let wi = 0;
   for (let k = 0; k < WSF.wordStarts.length; k++) {
     if (WSF.wordStarts[k] <= WSF.idx) wi = k; else break;
@@ -9613,10 +9614,35 @@ function wsfWordJump(dir) {
   const target = WSF.wordStarts[wi + dir];
   if (target === undefined) return;
   const sc = $('wsfeed-scroll');
-  const card = sc.querySelectorAll('.wscard')[target];
-  if (card) sc.scrollTop = wsfCardOffset(card, sc);
-  wsfSetActive(target);
-  if (WSF.unlocked) wsfPlay(target);
+  const cards = sc.querySelectorAll('.wscard');
+  const card = cards[target];
+  if (!card) return;
+  const old = cards[WSF.idx];
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!old || reduce) {
+    sc.scrollTop = wsfCardOffset(card, sc);
+    wsfSetActive(target);
+    if (WSF.unlocked) wsfPlay(target);
+    return;
+  }
+  // 横滑轻扫：旧页先扫出，换页后新页带微倾滑入回正
+  const nd = dir > 0 ? 'next' : 'prev';
+  WSF.jumpAnim = true;
+  old.classList.add('wsj-out-' + nd);
+  setTimeout(() => {
+    old.classList.remove('wsj-out-' + nd);
+    if ($('wsfeed').hidden) { WSF.jumpAnim = false; return; }
+    sc.scrollTop = wsfCardOffset(card, sc);
+    wsfSetActive(target);
+    if (WSF.unlocked) wsfPlay(target);
+    card.classList.add('wsj-enter-' + nd);
+    void card.offsetWidth;
+    card.classList.add('wsj-enter-run');
+    setTimeout(() => {
+      card.classList.remove('wsj-enter-' + nd, 'wsj-enter-run');
+      WSF.jumpAnim = false;
+    }, 280);
+  }, 130);
 }
 
 // 停手约 200ms 后才起播当前卡；用户主动暂停的卡不自动播
