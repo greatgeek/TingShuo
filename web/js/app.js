@@ -9670,6 +9670,8 @@ function wsfRender(resume) {
   const start = $('wsfeed-start');
   const n = WSF.items.length;
   if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
+  if (wsfClampTimer) { clearTimeout(wsfClampTimer); wsfClampTimer = 0; }
+  wsfClamp = null;
   // 重建前记住当前这条播到哪、是不是用户主动暂停的
   const keepEl = sc.querySelector('.wscard.wscard-active');
   const keepV = keepEl ? keepEl.querySelector('video') : null;
@@ -9778,6 +9780,7 @@ function wsfPlay(i) {
 function wsfWordJump(dir) {
   if (!WSF.items.length || !WSF.wordStarts.length) return;
   if (WSF.jumpAnim) return;
+  wsfClamp = null;
   let wi = 0;
   for (let k = 0; k < WSF.wordStarts.length; k++) {
     if (WSF.wordStarts[k] <= WSF.idx) wi = k; else break;
@@ -9867,6 +9870,8 @@ function wsfClose() {
   if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
   if (WSF.playTimer) { clearTimeout(WSF.playTimer); WSF.playTimer = 0; }
   if (wsfVPTimer) { clearTimeout(wsfVPTimer); wsfVPTimer = 0; }
+  if (wsfClampTimer) { clearTimeout(wsfClampTimer); wsfClampTimer = 0; }
+  wsfClamp = null;
   WSF.resumeOnShow = false; WSF.vpAnchor = -1; WSF.lastScrollAt = 0;
   $('wsfeed').querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
   $('wsfeed').hidden = true;
@@ -9915,10 +9920,33 @@ function wsfToggleCurrent() {
 
 $('wsfeed-scroll').addEventListener('scroll', wsfOnScroll, { passive: true });
 let wsfTouch = null;
+let wsfClamp = null, wsfClampTimer = 0;
+// 竖滑一次最多翻一条：安卓惯性偶发会连甩好几张卡，落定后发现越过相邻卡就拉回来
+function wsfClampTick() {
+  wsfClampTimer = 0;
+  if (!wsfClamp) return;
+  if ($('wsfeed').hidden || !WSF.items.length || wsfTouch || WSF.jumpAnim || Date.now() > wsfClamp.until) {
+    wsfClamp = null;
+    return;
+  }
+  if (Date.now() - WSF.lastScrollAt < 140) {
+    wsfClampTimer = setTimeout(wsfClampTick, 90);
+    return;
+  }
+  const from = wsfClamp.from;
+  wsfClamp = null;
+  const landed = WSF.idx;
+  if (Math.abs(landed - from) <= 1) return;
+  const target = from + (landed > from ? 1 : -1);
+  const sc = $('wsfeed-scroll');
+  const card = sc.querySelectorAll('.wscard')[target];
+  if (!card) return;
+  sc.scrollTo({ top: wsfCardOffset(card, sc), behavior: 'smooth' });
+}
 $('wsfeed-scroll').addEventListener('touchstart', (e) => {
   WSF.lastTouchAt = Date.now();
   wsfTouch = (!WSF.unlocked || e.touches.length !== 1) ? null
-    : { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    : { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), idx: WSF.idx };
 }, { passive: true });
 $('wsfeed-scroll').addEventListener('touchcancel', () => { wsfTouch = null; WSF.lastTouchAt = Date.now(); }, { passive: true });
 $('wsfeed-scroll').addEventListener('touchend', (e) => {
@@ -9928,10 +9956,18 @@ $('wsfeed-scroll').addEventListener('touchend', (e) => {
   const dx = t.clientX - wsfTouch.x;
   const dy = t.clientY - wsfTouch.y;
   const dur = Date.now() - wsfTouch.t;
+  const fromIdx = wsfTouch.idx;
   wsfTouch = null;
-  if (dur > 800 || Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-  WSF.swipeSuppress = Date.now() + 400;
-  wsfWordJump(dx < 0 ? 1 : -1);
+  if (dur <= 800 && Math.abs(dx) >= 56 && Math.abs(dx) >= Math.abs(dy) * 1.4) {
+    WSF.swipeSuppress = Date.now() + 400;
+    wsfWordJump(dx < 0 ? 1 : -1);
+    return;
+  }
+  if (Math.abs(dy) >= 40 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+    wsfClamp = { from: fromIdx, until: Date.now() + 2500 };
+    if (wsfClampTimer) clearTimeout(wsfClampTimer);
+    wsfClampTimer = setTimeout(wsfClampTick, 90);
+  }
 }, { passive: true });
 $('wsfeed-scroll').addEventListener('click', (e) => {
   if (!WSF.unlocked || Date.now() < WSF.swipeSuppress) return;
