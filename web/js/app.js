@@ -9038,6 +9038,14 @@ function dictRenderDetail(it, d, box) {
           <div class="dict-ex-zh">${esc(ex.zh || '')}</div>
         </div>
       </div>`).join('') + '</div>';
+  } else if (senses.length) {
+    const why = d.gen === 'quota' ? '今天的例句生成次数已用完，明天再试。'
+      : d.gen === 'unavailable' ? 'AI 例句服务暂不可用。'
+      : '例句生成失败。';
+    html += `<div class="dict-ex-miss">
+      <p class="hint">${why}</p>
+      <button class="btn ghost dict-regen-btn" type="button">重新生成例句</button>
+    </div>`;
   }
   html += `<div class="dict-actions">
     <button class="btn ghost dict-add-btn">＋ 加入生词本</button>
@@ -9048,8 +9056,32 @@ function dictRenderDetail(it, d, box) {
   box.querySelectorAll('.dict-ex-play').forEach((btn, i) => {
     btn.onclick = e => { e.stopPropagation(); dictSpeak(examples[i].jp, '', e.currentTarget); };
   });
+  const regen = box.querySelector('.dict-regen-btn');
+  if (regen) regen.onclick = e => { e.stopPropagation(); dictRegenExamples(it, box, regen); };
   const pop = box.querySelector('.dict-dirpop');
   box.querySelector('.dict-add-btn').onclick = e => { e.stopPropagation(); dictPickDir(e.currentTarget, pop, word); };
+}
+
+// dictRegenExamples 绕过前端缓存重新请求详情，让后端再补一次例句。
+async function dictRegenExamples(it, box, btn) {
+  if (btn.disabled) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '生成中…';
+  delete DICT_DETAIL[it.entry_id];
+  try {
+    const d = await api('/dict/entries/' + it.entry_id);
+    if (box.isConnected && !box.hidden) {
+      DICT_DETAIL[it.entry_id] = d;
+      dictRenderDetail(it, d, box);
+    }
+  } catch (e) {
+    if (box.isConnected) {
+      btn.disabled = false;
+      btn.textContent = old;
+      toast('重新生成失败：' + ((e && e.message) || '请稍后再试'));
+    }
+  }
 }
 
 function dictAudioKey(text, reading) { return 'dict:' + text + '|' + String(reading || ''); }

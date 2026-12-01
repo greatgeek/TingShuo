@@ -111,24 +111,41 @@ func (h *Handler) Entry(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 有中文义项但缺例句（预翻产物）：只补例句
-	if zh != nil && len(zh.Examples) == 0 {
-		if ok := h.allowLLM(ctx, auth.FromContext(ctx), detailLim, detailDaily); ok {
-			examples := h.completeExamples(ctx, auth.FromContext(ctx), item, zh.Senses, nil)
-			if len(examples) > 0 {
+	uid := auth.FromContext(ctx)
+	// gen 汇报本次例句补生成的结果，前端据此在例句缺失时展示「重新生成」入口
+	gen := ""
+	// 有中文义项但例句不足 3 条（预翻产物，或上次生成失败/质检截断）：补齐
+	if zh != nil && len(zh.Examples) < 3 {
+		if gate := llmGate(uid, detailLim, detailDaily); gate != "" {
+			gen = gate
+		} else {
+			before := len(zh.Examples)
+			examples := h.completeExamples(ctx, uid, item, zh.Senses, zh.Examples)
+			if len(examples) > before {
 				zh.Examples = examples
 				h.saveZh(ctx, id, hash, zh)
+				gen = "ok"
+			} else {
+				gen = "empty"
 			}
 		}
 	}
 
 	// 完全没有中文内容：一次生成义项 + 例句
 	if zh == nil {
-		if ok := h.allowLLM(ctx, auth.FromContext(ctx), detailLim, detailDaily); ok {
-			c, _, err := h.generateZh(ctx, auth.FromContext(ctx), item, sensesRaw)
-			if err == nil {
+		if gate := llmGate(uid, detailLim, detailDaily); gate != "" {
+			gen = gate
+		} else {
+			c, _, err := h.generateZh(ctx, uid, item, sensesRaw)
+			if err != nil {
+				gen = "empty"
+			} else {
 				zh = c
 				h.saveZh(ctx, id, hash, zh)
+				gen = "ok"
+				if len(c.Examples) == 0 {
+					gen = "empty"
+				}
 			}
 		}
 	}
@@ -142,6 +159,7 @@ func (h *Handler) Entry(w http.ResponseWriter, r *http.Request) {
 		"glosses":  item.Glosses,
 		"zh":       zh,
 		"cached":   cached,
+		"gen":      gen,
 	})
 }
 
@@ -243,11 +261,16 @@ type fallbackPayload struct {
 	Zh      zhContent `json:"zh"`
 }
 
-func (h *Handler) allowLLM(ctx context.Context, userID string, lim *httpx.Limiter, daily *httpx.DailyQuota) bool {
+// llmGate 判断详情请求能否动用 LLM：返回空串表示放行，否则返回不可用原因
+// （unavailable=未配置，quota=用户速率或每日配额用尽）。
+func llmGate(userID string, lim *httpx.Limiter, daily *httpx.DailyQuota) string {
 	if os.Getenv("LLM_API_KEY") == "" || os.Getenv("LLM_BASE_URL") == "" {
-		return false
+		return "unavailable"
 	}
-	return lim.Allow(userID) && daily.Allow(userID)
+	if !lim.Allow(userID) || !daily.Allow(userID) {
+		return "quota"
+	}
+	return ""
 }
 
 func (h *Handler) logLLM(ctx context.Context, userID string, pt, ct int, dur time.Duration) {
