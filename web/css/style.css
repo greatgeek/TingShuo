@@ -3109,6 +3109,9 @@ body.wsfeed-on { overflow: hidden; }
   bottom: calc(env(safe-area-inset-bottom, 0px) + 34px);
   padding: 0 18px; text-align: center; pointer-events: none;
 }
+/* 字幕可点：只有词 span 触发查词，点空白处仍是暂停/播放 */
+.wscard-ja { pointer-events: auto; }
+.wscard-ja .wseg { cursor: pointer; }
 .wscard-ja {
   margin: 0 auto 10px; max-width: 720px;
   font-size: 22px; line-height: 1.5; font-weight: 600;
@@ -3194,6 +3197,46 @@ body.wsfeed-on { overflow: hidden; }
   font-size: 15px; line-height: 1.7; color: rgba(255,255,255,.75);
 }
 .wsfeed-empty[hidden] { display: none; }
+/* 点词查词：底部词卡浮层（复用查词页卡片样式） */
+.wsd { position: absolute; inset: 0; z-index: 7; }
+.wsd[hidden] { display: none; }
+.wsd-mask {
+  position: absolute; inset: 0; background: rgba(4, 6, 10, .42);
+  opacity: 0; transition: opacity .18s ease;
+}
+.wsd.open .wsd-mask { opacity: 1; }
+.wsd-sheet {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  max-height: min(74vh, 640px);
+  display: flex; flex-direction: column;
+  background: var(--paper); color: var(--ink);
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, .38);
+  transform: translateY(102%);
+  transition: transform .24s cubic-bezier(.2, .7, .25, 1);
+}
+.wsd.open .wsd-sheet { transform: none; }
+.wsd-head {
+  flex: none; display: flex; align-items: baseline; gap: 8px;
+  padding: 14px 16px 10px;
+}
+.wsd-title { font-size: 15px; font-weight: 700; }
+.wsd-sub {
+  flex: 1; min-width: 0; font-size: 12px; color: var(--ink3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wsd-close {
+  flex: none; align-self: center; width: 30px; height: 30px;
+  border: 0; border-radius: 50%; background: var(--surface-2);
+  color: var(--ink3); font-size: 14px; line-height: 1; cursor: pointer;
+}
+.wsd-body {
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  display: flex; flex-direction: column; gap: 12px;
+}
+.wsd-body .dict-card { padding: 14px; }
+.wsd-body .dict-empty { padding: 18px 8px 8px; }
 @media (max-width: 640px) {
   .wscard-ja { font-size: 19px; }
   .wscard-zh { font-size: 14px; }

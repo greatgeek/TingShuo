@@ -29,12 +29,14 @@ type feedClip struct {
 	Ruby       [][]any `json:"ruby"`
 }
 
-// clipRuby 把选句时存下的逐词读音整理成振假名 token：[[词面, 平假名读音|null], ...]。
+// clipRuby 把选句时存下的逐词读音整理成振假名 token：[[词面, 平假名读音|null, 辞书形], ...]。
 // 只给含汉字的词注音；读音须是纯假名，异常读音（与词面相同、夹汉字/拉丁）宁缺勿错。
+// 辞书形供点词查词用（行っ → 行く），与词面相同则省略。
 func clipRuby(tokensJSON string) [][]any {
 	var toks []struct {
 		S string `json:"s"`
 		R string `json:"r"`
+		D string `json:"d"`
 	}
 	if json.Unmarshal([]byte(tokensJSON), &toks) != nil || len(toks) == 0 {
 		return nil
@@ -47,7 +49,11 @@ func clipRuby(tokensJSON string) [][]any {
 				rd = r
 			}
 		}
-		out = append(out, []any{t.S, rd})
+		base := ""
+		if t.D != t.S {
+			base = t.D
+		}
+		out = append(out, []any{t.S, rd, base})
 	}
 	return out
 }

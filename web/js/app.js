@@ -9591,11 +9591,15 @@ function wsfJaHTML(c) {
       tok = inner;
     }
     // 分词辅助：非标点词包一层，词间空隙 + 淡下划线；数字＋量词连排不加缝
+    // data-q 是辞书形（行っ → 行く），点词查词优先用它，缺省回落词面
     if (w && !recIsPunct(w)) {
       const join = !first && numRun && (isNumTok(w) || isCounterTok(w));
       const cls = 'wseg' + (first ? ' wseg-first' : '') +
         (join ? ' wseg-join' : '') + (marked ? ' wseg-mark' : '');
-      html += '<span class="' + cls + '">' + tok + '</span>';
+      const base = (t && t[2]) || '';
+      const attrs = ' data-s="' + escAttr(w) + '"' +
+        (base && base !== w ? ' data-q="' + escAttr(base) + '"' : '');
+      html += '<span class="' + cls + '"' + attrs + '>' + tok + '</span>';
       first = false;
       numRun = keepsNumRun(w);
     } else {
@@ -9930,6 +9934,7 @@ function wsfClose() {
   wsc.style.transform = '';
   wsc.querySelectorAll('.wscard').forEach(c => wsfFollowClear(c));
   WSF.resumeOnShow = false; WSF.vpAnchor = -1; WSF.lastScrollAt = 0;
+  wsdClose(true);
   $('wsfeed').querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
   $('wsfeed').hidden = true;
   document.body.classList.remove('wsfeed-on');
@@ -9973,6 +9978,184 @@ function wsfToggleCurrent() {
   const card = $('wsfeed-scroll').querySelector('.wscard.wscard-active');
   if (!card) return;
   wsfTapCard(card);
+}
+
+// ===== 点词查词：字幕词 → 暂停并弹底部词卡浮层 =====
+let WSD_SEQ = 0;       // 请求序号：关浮层/换词后丢弃过期响应
+let WSD_HIDE_TIMER = 0;
+
+function wsfPauseCard(card) {
+  const v = card && card.querySelector('video');
+  if (v && !v.paused) { try { v.pause(); } catch (e) {} }
+  card.classList.remove('flash');
+  card.classList.add('paused');
+}
+
+function wsdLookup(seg, card) {
+  const q = (seg.dataset.q || seg.dataset.s || '').trim();
+  if (!q || recIsPunct(q)) return false;
+  const surface = (seg.dataset.s || '').trim();
+  wsfPauseCard(card);
+  const seq = ++WSD_SEQ;
+  wsdOpen(surface && surface !== q ? surface + ' → ' + q : q);
+  const body = $('wsd-body');
+  body.innerHTML = '<div class="card dict-card"><div class="dict-loading"><span class="dict-spin"></span>查询中…</div></div>';
+  api('/dict/search?q=' + encodeURIComponent(q)).then(r => {
+    if (seq !== WSD_SEQ) return;
+    wsdRender(r, surface, q);
+  }).catch(e => {
+    if (seq !== WSD_SEQ) return;
+    body.innerHTML = `<div class="card dict-card"><p class="err" style="display:block">查询失败：${esc(e.message)}</p></div>`;
+  });
+  return true;
+}
+
+function wsdOpen(sub) {
+  const box = $('wsd');
+  clearTimeout(WSD_HIDE_TIMER);
+  $('wsd-sub').textContent = sub || '';
+  if (box.hidden) {
+    box.hidden = false;
+    box.classList.remove('open');
+    requestAnimationFrame(() => { if (!box.hidden) box.classList.add('open'); });
+  } else {
+    box.classList.add('open');
+  }
+}
+
+function wsdClose(immediate) {
+  const box = $('wsd');
+  if (box.hidden) return;
+  WSD_SEQ++;
+  clearTimeout(WSD_HIDE_TIMER);
+  box.classList.remove('open');
+  const done = () => { box.hidden = true; $('wsd-body').innerHTML = ''; };
+  if (immediate) { done(); return; }
+  WSD_HIDE_TIMER = setTimeout(done, 240);
+}
+
+function wsdRender(r, surface, q) {
+  const body = $('wsd-body');
+  const items = r.items || [];
+  const query = r.query || q || surface || '';
+  $('wsd-sub').textContent = surface && surface !== query ? surface + ' → ' + query : query;
+  body.innerHTML = '';
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'card dict-card dict-empty';
+    empty.innerHTML = `<p class="hint">词典没有收录「${esc(query)}」。</p>
+      <button class="btn ghost" id="wsd-fb-btn">AI 生成这个词条</button>`;
+    body.appendChild(empty);
+    empty.querySelector('#wsd-fb-btn').onclick = e => wsdFallback(query, e.currentTarget);
+    return;
+  }
+  const sum = document.createElement('div');
+  sum.className = 'dict-summary';
+  sum.innerHTML = `<span>${items.length} 条</span><span>点词条看释义与例句</span>`;
+  body.appendChild(sum);
+  items.forEach((it, i) => {
+    const card = wsdCardEl(it);
+    body.appendChild(card);
+    if (i === 0) wsdToggle(it, card);
+  });
+}
+
+function wsdCardEl(it) {
+  const w = dictWordOf(it);
+  const card = document.createElement('div');
+  card.className = 'card dict-card wsd-card';
+  card.dataset.id = it.entry_id;
+  card.innerHTML = `
+    <div class="dict-card-head">
+      <div class="dict-word">
+        <span class="dict-surface">${rubyWordHTML(w.surface, w.reading)}</span>
+        ${w.reading && w.reading !== w.surface ? `<span class="dict-reading">${esc(w.reading)}</span>` : ''}
+        <button class="dict-pron" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button>
+      </div>
+      <div class="dict-tags">
+        ${it.common ? '<span class="dict-badge">常用</span>' : ''}
+        ${it.match === 'base' ? '<span class="dict-badge alt">辞书形</span>' : ''}
+        ${it.match === 'prefix' ? '<span class="dict-badge alt">前缀</span>' : ''}
+        ${it.match === 'ai' ? '<span class="dict-badge alt">AI</span>' : ''}
+      </div>
+    </div>
+    ${w.meaning ? `<div class="dict-gloss">${esc(w.meaning)}</div>` : ''}
+    <div class="dict-detail" hidden></div>`;
+  card.onclick = e => {
+    const path = e.composedPath ? e.composedPath() : [];
+    if (path.some(n => n.nodeType === 1 && (n.tagName === 'BUTTON' || n.classList.contains('dict-detail')))) return;
+    wsdToggle(it, card);
+  };
+  const pron = card.querySelector('.dict-pron');
+  pron.onclick = e => {
+    e.stopPropagation();
+    dictSpeak(w.surface, w.reading && w.reading !== w.surface ? w.reading : '', pron);
+  };
+  return card;
+}
+
+async function wsdToggle(it, card) {
+  const box = card.querySelector('.dict-detail');
+  if (card.classList.contains('open')) {
+    card.classList.remove('open');
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  $('wsd-body').querySelectorAll('.wsd-card.open').forEach(c => {
+    c.classList.remove('open');
+    const d = c.querySelector('.dict-detail');
+    d.hidden = true;
+    d.innerHTML = '';
+  });
+  card.classList.add('open');
+  box.hidden = false;
+  if (DICT_DETAIL[it.entry_id]) { dictRenderDetail(it, DICT_DETAIL[it.entry_id], box); return; }
+  box.innerHTML = `<div class="dict-loading"><span class="dict-spin"></span>${
+    (it.zh && it.zh.length) ? '加载释义、补例句…' : '首次打开由 AI 生成释义与例句，约 2—10 秒'}</div>`;
+  try {
+    const d = await api('/dict/entries/' + it.entry_id);
+    DICT_DETAIL[it.entry_id] = d;
+    if (card.classList.contains('open') && box.isConnected) dictRenderDetail(it, d, box);
+  } catch (e) {
+    if (card.classList.contains('open') && box.isConnected) {
+      box.innerHTML = `<p class="err" style="display:block">加载失败：${esc(e.message)}</p>`;
+    }
+  }
+}
+
+async function wsdFallback(q, btn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = 'AI 生成中，约 5—15 秒…';
+  const seq = WSD_SEQ;
+  try {
+    const r = await api('/dict/fallback?q=' + encodeURIComponent(q));
+    if (seq !== WSD_SEQ) return;
+    if (!r.valid) {
+      toast('AI 判断这不是可解释的日语词');
+      btn.disabled = false; btn.textContent = old;
+      return;
+    }
+    const zhSenses = (r.zh && r.zh.senses) || [];
+    const item = {
+      entry_id: 0, q: r.q,
+      forms: [{ text: r.surface || r.q, kind: 'k' }],
+      readings: r.reading ? [r.reading] : [],
+      common: false, pos: [], glosses: [], match: 'ai',
+      zh: zhSenses.flatMap(s => s.zh || []),
+    };
+    DICT_DETAIL[0] = {
+      entry_id: 0, forms: item.forms, readings: item.readings,
+      common: false, pos: [], glosses: [], zh: r.zh, cached: r.cached,
+    };
+    wsdRender({ query: r.q, mode: 'jp', items: [item] }, q, r.q);
+  } catch (e) {
+    if (seq !== WSD_SEQ) return;
+    toast('生成失败：' + e.message);
+    btn.disabled = false; btn.textContent = old;
+  }
 }
 
 $('wsfeed-scroll').addEventListener('scroll', wsfOnScroll, { passive: true });
@@ -10193,6 +10376,8 @@ $('wsfeed-scroll').addEventListener('click', (e) => {
   if (!WSF.unlocked || Date.now() < WSF.swipeSuppress) return;
   const card = e.target.closest('.wscard');
   if (!card) return;
+  const seg = e.target.closest('.wseg');
+  if (seg && card.contains(seg) && wsdLookup(seg, card)) return;
   wsfTapCard(card);
 });
 $('wsfeed-scroll').addEventListener('error', (e) => {
@@ -10204,6 +10389,8 @@ $('wsfeed-scroll').addEventListener('error', (e) => {
 }, true);
 $('wsfeed-close').onclick = wsfClose;
 $('wsfeed-start').onclick = wsfStart;
+$('wsd-mask').onclick = wsdClose;
+$('wsd-close').onclick = wsdClose;
 $('wsfeed-more').onclick = wsfMore;
 // 手机地址栏收/展等视口高度变化：等落定后把「同一张卡」复位，滑动手势中不打扰
 let wsfVPTimer = 0;
