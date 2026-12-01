@@ -9570,23 +9570,37 @@ function wsfJaHTML(c) {
       '<mark>' + esc(rs.slice(start, end).join('')) + '</mark>' +
       esc(rs.slice(end).join(''));
   }
-  let off = 0, html = '';
+  let off = 0, html = '', first = true, numRun = false;
   for (const t of rt) {
     const w = (t && t[0]) || '', r = (t && t[1]) || '';
     const ws = Array.from(w), n = ws.length;
     const inner = rubyWordHTML(w, r);
     const inB = Math.max(off, start), inE = Math.min(off + n, ok ? end : 0);
+    let tok, marked = false;
     if (ok && inB < inE) {
+      marked = true;
       if (inB === off && inE === off + n) {
-        html += '<mark>' + inner + '</mark>';
+        tok = '<mark>' + inner + '</mark>';
       } else {
         // 注音 token 与高亮边界错位时优先保证高亮精确（数据正常时不会走到）
-        html += esc(ws.slice(0, inB - off).join('')) +
+        tok = esc(ws.slice(0, inB - off).join('')) +
           '<mark>' + esc(ws.slice(inB - off, inE - off).join('')) + '</mark>' +
           esc(ws.slice(inE - off).join(''));
       }
     } else {
-      html += inner;
+      tok = inner;
+    }
+    // 分词辅助：非标点词包一层，词间空隙 + 淡下划线；数字＋量词连排不加缝
+    if (w && !recIsPunct(w)) {
+      const join = !first && numRun && (isNumTok(w) || isCounterTok(w));
+      const cls = 'wseg' + (first ? ' wseg-first' : '') +
+        (join ? ' wseg-join' : '') + (marked ? ' wseg-mark' : '');
+      html += '<span class="' + cls + '">' + tok + '</span>';
+      first = false;
+      numRun = keepsNumRun(w);
+    } else {
+      html += tok;
+      numRun = false;
     }
     off += n;
   }

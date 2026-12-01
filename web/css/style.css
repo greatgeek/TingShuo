@@ -3121,6 +3121,11 @@ body.wsfeed-on { overflow: hidden; }
   color: rgba(255,255,255,.82); letter-spacing: .02em;
 }
 .wscard-ja mark rt { color: rgba(255,210,94,.88); }
+/* 字幕分词：词间空隙 + 淡下划线，颜色适配深色视频背景 */
+.wscard-ja .wseg { border-bottom-color: rgba(255,255,255,.32); }
+.wscard-ja .wseg:not(.wseg-first) { margin-left: .12em; }
+.wscard-ja .wseg.wseg-join { margin-left: 0; }
+.wscard-ja .wseg-mark { border-bottom-color: rgba(255,210,94,.55); }
 .wscard-zh {
   margin: 0 auto; max-width: 720px;
   font-size: 15px; line-height: 1.45; color: rgba(255,255,255,.82);
