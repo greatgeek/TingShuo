@@ -735,16 +735,18 @@
     </div>
   </div>
   <div class="wsfeed-empty" id="wsfeed-empty" hidden></div>
-  <div class="wsd" id="wsd" hidden>
-    <div class="wsd-mask" id="wsd-mask"></div>
-    <div class="wsd-sheet" role="dialog" aria-modal="true" aria-label="查词">
-      <div class="wsd-head">
-        <span class="wsd-title">查词</span>
-        <span class="wsd-sub" id="wsd-sub"></span>
-        <button class="wsd-close" id="wsd-close" type="button" aria-label="关闭查词">✕</button>
-      </div>
-      <div class="wsd-body" id="wsd-body"></div>
+</div>
+<!-- 点词查词浮层：全局共用（刷视频字幕 / 生词本例句 / 语法本例句 / 课文本句子） -->
+<div class="wsd" id="wsd" hidden>
+  <div class="wsd-mask" id="wsd-mask"></div>
+  <div class="wsd-sheet" role="dialog" aria-modal="true" aria-label="查词">
+    <div class="wsd-grab" id="wsd-grab"><span></span></div>
+    <div class="wsd-head">
+      <span class="wsd-title">查词</span>
+      <span class="wsd-sub" id="wsd-sub"></span>
+      <button class="wsd-close" id="wsd-close" type="button" aria-label="关闭查词">✕</button>
     </div>
+    <div class="wsd-body" id="wsd-body"></div>
   </div>
 </div>
 <script src="js/ruby-splits.js"></script>

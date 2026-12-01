@@ -3136,6 +3136,18 @@ body.wsfeed-on { overflow: hidden; }
   font-size: 15px; line-height: 1.45; color: rgba(255,255,255,.82);
   text-shadow: 0 1px 3px rgba(0,0,0,.9);
 }
+/* 字幕问AI：深色半透明胶囊，点击进入问AI页 */
+.wscard-ai {
+  pointer-events: auto;
+  margin-top: 12px; padding: 6px 14px;
+  border: 1px solid rgba(255,255,255,.28); border-radius: 999px;
+  background: rgba(10,12,18,.58); color: #fff;
+  font-family: inherit; font-size: 12px; line-height: 1.4;
+  cursor: pointer; backdrop-filter: blur(8px);
+  transition: border-color .15s, color .15s;
+}
+.wscard-ai:hover { border-color: #ffd25e; color: #ffd25e; }
+.wscard-ai:active { transform: scale(.96); }
 .wscard-paused {
   position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center;
   pointer-events: none; opacity: 0; transition: opacity .15s;
@@ -3199,8 +3211,9 @@ body.wsfeed-on { overflow: hidden; }
   font-size: 15px; line-height: 1.7; color: rgba(255,255,255,.75);
 }
 .wsfeed-empty[hidden] { display: none; }
-/* 点词查词：底部词卡浮层（复用查词页卡片样式） */
-.wsd { position: absolute; inset: 0; z-index: 7; }
+/* 点词查词：底部词卡浮层（复用查词页卡片样式）。
+   全局浮层：刷视频 z-96 之上、toast z-99 之下 */
+.wsd { position: fixed; inset: 0; z-index: 97; }
 .wsd[hidden] { display: none; }
 .wsd-mask {
   position: absolute; inset: 0; background: rgba(4, 6, 10, .42);
@@ -3218,9 +3231,21 @@ body.wsfeed-on { overflow: hidden; }
   transition: transform .24s cubic-bezier(.2, .7, .25, 1);
 }
 .wsd.open .wsd-sheet { transform: none; }
+/* 顶部下拉把手：拖拽跟手、松手过阈值收起 */
+.wsd-grab {
+  flex: none; display: flex; justify-content: center; align-items: flex-end;
+  height: 20px; padding-bottom: 6px;
+  cursor: grab; touch-action: none; user-select: none;
+  -webkit-user-select: none;
+}
+.wsd-grab span {
+  width: 42px; height: 4px; border-radius: 999px;
+  background: var(--ink3); opacity: .32;
+}
+.wsd-grab:active { cursor: grabbing; }
 .wsd-head {
   flex: none; display: flex; align-items: baseline; gap: 8px;
-  padding: 14px 16px 10px;
+  padding: 4px 16px 10px;
 }
 .wsd-title { font-size: 15px; font-weight: 700; }
 .wsd-sub {
@@ -3239,6 +3264,11 @@ body.wsfeed-on { overflow: hidden; }
 }
 .wsd-body .dict-card { padding: 14px; }
 .wsd-body .dict-empty { padding: 18px 8px 8px; }
+/* 可点词查询的句子：词上给手型，表明可点 */
+.nb-sent .txt .wseg,
+.gra-ex-text .wseg,
+#rec-lines .rec-line .jp .wseg,
+#rec-focus .wseg { cursor: pointer; }
 @media (max-width: 640px) {
   .wscard-ja { font-size: 19px; }
   .wscard-zh { font-size: 14px; }

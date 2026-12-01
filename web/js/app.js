@@ -78,6 +78,7 @@ function applyScreen(name) {
     stopPlay();
     if (LPOD) lpodClose();
     if (RV_AUDIO) { RV_AUDIO.pause(); RV_AUDIO = null; }
+    wsdClose(true);
   }
   if (CUR_SCREEN === 'quiz' && name !== 'quiz' && WS_AUDIO) { WS_AUDIO.pause(); WS_AUDIO = null; }
   if (CUR_SCREEN === 'dict' && name !== 'dict') wsStopAudio();
@@ -1735,7 +1736,11 @@ function rubyHTML(tokens, force) {
       const cls = first ? 'wseg wseg-first' : (join ? 'wseg wseg-join' : 'wseg');
       first = false;
       numRun = keepsNumRun(w);
-      return `<span class="${cls}${key ? ' qz-key' : ''}">${inner}</span>`;
+      // data-s/data-q 供点词查询；第三元素在题库里是 qz-key 标记（数字），仅字符串视为辞书形
+      const dict = typeof key === 'string' ? key : '';
+      const attrs = ' data-s="' + escAttr(w) + '"' +
+        (dict && dict !== w ? ' data-q="' + escAttr(dict) + '"' : '');
+      return `<span class="${cls}${key ? ' qz-key' : ''}"${attrs}>${inner}</span>`;
     })
     .join('');
 }
@@ -4893,6 +4898,26 @@ function openAiAskGrammarClip(p, c) {
       <div class="txt" style="font-size:15px">${esc(c.text_ja)}</div>
       ${zh ? `<div class="zh">${esc(zh)}</div>` : ''}
       <div class="zh lib-meta">${esc(GRAM ? GRAM.title : '')} · ${esc(p.pattern)}</div>`,
+  });
+}
+
+// 刷视频字幕：以整句原声为上下文问 AI；历史按句子文本归并，与其它入口共用
+function openAiAskWsf(c) {
+  if (!c) return;
+  AI_CTX = {
+    text: c.text_ja,
+    ruby_tokens: (c.ruby || []).map(t => [t[0], t[1] || '']),
+    translation: c.text_zh || '',
+    word: { surface: c.surface || '', reading: c.reading || '', meaning: c.meaning || '' },
+  };
+  const zh = c.text_zh || '';
+  aiOpen(c.text_ja, {
+    hint: '可以问这句影视原声的任何问题：语法、语气、使用场景、人物关系…',
+    placeholder: '关于这句原声想问什么？',
+    ctxHTML: `
+      <div class="txt" style="font-size:15px">${rubyHTML(AI_CTX.ruby_tokens) || esc(c.text_ja)}</div>
+      ${zh ? `<div class="zh">${esc(zh)}</div>` : ''}
+      <div class="zh lib-meta">生词：${esc(c.surface)}${c.reading ? '（' + esc(c.reading) + '）' : ''} ${esc(c.meaning || '')}</div>`,
   });
 }
 
@@ -9652,6 +9677,7 @@ function wsfCardHTML(c, i) {
     <div class="wscard-subs">
       <p class="wscard-ja">${wsfJaHTML(c)}</p>
       ${c.text_zh ? `<p class="wscard-zh">${esc(c.text_zh)}</p>` : ''}
+      <button class="wscard-ai" type="button" title="就这句原声问 AI">问AI</button>
     </div>
     <div class="wscard-paused">
       <svg class="wscard-i-play" viewBox="0 0 24 24"><path d="M9 5.7v12.6L19.4 12z" fill="currentColor"/></svg>
@@ -10023,11 +10049,26 @@ function wsfPauseCard(card) {
   card.classList.add('paused');
 }
 
+// 字幕问AI：退出刷视频进问AI页；位置已随翻卡存盘，回来再进会停在这条
+function wsfAskWsf(card) {
+  const it = WSF.items[card.dataset.i | 0];
+  if (!it) return;
+  wsfClose();
+  openAiAskWsf(it);
+}
+
 function wsdLookup(seg, card) {
-  const q = (seg.dataset.q || seg.dataset.s || '').trim();
+  const ok = dictLookupWord(seg.dataset.s, seg.dataset.q);
+  if (ok) wsfPauseCard(card);
+  return ok;
+}
+
+// 查词浮层入口：surface 是词面，q 是辞书形（缺省用词面）。
+// WSF 字幕、生词本例句、语法本例句、课文本句子共用。
+function dictLookupWord(surface, q) {
+  surface = (surface || '').trim();
+  q = (q || surface).trim();
   if (!q || recIsPunct(q)) return false;
-  const surface = (seg.dataset.s || '').trim();
-  wsfPauseCard(card);
   const seq = ++WSD_SEQ;
   wsdOpen(surface && surface !== q ? surface + ' → ' + q : q);
   const body = $('wsd-body');
@@ -10191,6 +10232,25 @@ async function wsdFallback(q, btn) {
 }
 
 $('wsfeed-scroll').addEventListener('scroll', wsfOnScroll, { passive: true });
+
+// 句子点词查询：生词本例句、语法本例句、课文本句子里的词点开查词浮层。
+// 捕获阶段先截住，避免触发行级点播/跳转；刷视频字幕有自己的处理器（同一个浮层）。
+document.addEventListener('click', e => {
+  const seg = e.target.closest ? e.target.closest('.wseg[data-s]') : null;
+  if (!seg || seg.closest('.wscard')) return;
+  const host = seg.closest('.nb-sent .txt') ? 'nb'
+    : seg.closest('.gra-ex-text') ? 'gra'
+      : seg.closest('#rec-lines, #rec-focus') ? 'rec'
+        : '';
+  if (!host) return;
+  const q = (seg.dataset.q || seg.dataset.s || '').trim();
+  if (!q || recIsPunct(q)) return;
+  e.stopPropagation();
+  if (host === 'nb' && PL && !PL.paused) nbPlayPause();
+  if (host === 'rec' && REC_AUDIO) { try { REC_AUDIO.pause(); } catch (err) {} }
+  stopPlay();
+  dictLookupWord(seg.dataset.s, q);
+}, true);
 
 // ===== 触摸手势：跟手拖拽，松手按距离/速度落定 =====
 // 竖滑：拖动跟手（一次手势最多跨一卡，再多给阻尼），松手按距离/速度缓动落定到相邻卡，首尾回弹。
@@ -10408,6 +10468,8 @@ $('wsfeed-scroll').addEventListener('click', (e) => {
   if (!WSF.unlocked || Date.now() < WSF.swipeSuppress) return;
   const card = e.target.closest('.wscard');
   if (!card) return;
+  const ask = e.target.closest('.wscard-ai');
+  if (ask && card.contains(ask)) { wsfAskWsf(card); return; }
   const seg = e.target.closest('.wseg');
   if (seg && card.contains(seg) && wsdLookup(seg, card)) return;
   wsfTapCard(card);
@@ -10423,6 +10485,53 @@ $('wsfeed-close').onclick = wsfClose;
 $('wsfeed-start').onclick = wsfStart;
 $('wsd-mask').onclick = wsdClose;
 $('wsd-close').onclick = wsdClose;
+
+// 查词浮层下拉把手：跟手拖动，松手过阈值收起，否则回弹
+(function initWsdGrab() {
+  const box = $('wsd');
+  const grab = $('wsd-grab');
+  const sheet = box.querySelector('.wsd-sheet');
+  const mask = $('wsd-mask');
+  let pid = null, startY = 0, dy = 0, lastY = 0, lastT = 0, vel = 0;
+  const reset = () => {
+    sheet.style.transition = '';
+    sheet.style.transform = '';
+    mask.style.transition = '';
+    mask.style.opacity = '';
+  };
+  grab.addEventListener('pointerdown', e => {
+    if (box.hidden) return;
+    pid = e.pointerId;
+    startY = lastY = e.clientY;
+    lastT = performance.now();
+    vel = 0; dy = 0;
+    sheet.style.transition = 'none';
+    mask.style.transition = 'none';
+    try { grab.setPointerCapture(pid); } catch (err) {}
+  });
+  grab.addEventListener('pointermove', e => {
+    if (pid !== e.pointerId) return;
+    dy = Math.max(0, e.clientY - startY);
+    sheet.style.transform = 'translateY(' + dy + 'px)';
+    mask.style.opacity = String(Math.max(0, 1 - dy / 420));
+    const now = performance.now();
+    if (now - lastT > 16) {
+      vel = (e.clientY - lastY) / (now - lastT);
+      lastY = e.clientY; lastT = now;
+    }
+  });
+  grab.addEventListener('pointerup', e => {
+    if (pid !== e.pointerId) return;
+    pid = null;
+    reset();
+    if (dy > 110 || (dy > 36 && vel > .55)) wsdClose();
+  });
+  grab.addEventListener('pointercancel', e => {
+    if (pid !== e.pointerId) return;
+    pid = null;
+    reset();
+  });
+})();
 $('wsfeed-more').onclick = wsfMore;
 // 手机地址栏收/展等视口高度变化：等落定后把「同一张卡」复位，滑动手势中不打扰
 let wsfVPTimer = 0;
