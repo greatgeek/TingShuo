@@ -4,6 +4,7 @@
 package word
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -54,25 +55,27 @@ func (h *Handler) Usage(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	type item struct {
-		SentenceID string  `json:"sentence_id"`
-		Text       string  `json:"text"`
-		Ruby       []byte  `json:"ruby_tokens"`
-		Translation *string `json:"translation"`
-		Type       string  `json:"type"`  // phrases=短语 / dialogue / passage
-		Scene      *string `json:"scene"`
-		Title      *string `json:"title"`
-		Date       string  `json:"lesson_date"`
-		AudioID    *string `json:"audio_id"` // 可空：前端点播时自动 synthesize
+		SentenceID  string          `json:"sentence_id"`
+		Text        string          `json:"text"`
+		Ruby        json.RawMessage `json:"ruby_tokens"`
+		Translation *string         `json:"translation"`
+		Type        string          `json:"type"` // phrases=短语 / dialogue / passage
+		Scene       *string         `json:"scene"`
+		Title       *string         `json:"title"`
+		Date        string          `json:"lesson_date"`
+		AudioID     *string         `json:"audio_id"` // 可空：前端点播时自动 synthesize
 	}
 	items := []item{}
 	seenText := map[string]bool{} // 展示层按文本去重（容错存量重复数据；新落库已在上游去重）
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.SentenceID, &it.Text, &it.Ruby, &it.Translation,
+		var rubyRaw []byte
+		if err := rows.Scan(&it.SentenceID, &it.Text, &rubyRaw, &it.Translation,
 			&it.Type, &it.Scene, &it.Title, &it.Date, &it.AudioID); err != nil {
 			httpx.Err(w, httpx.Internal(err.Error()))
 			return
 		}
+		it.Ruby = json.RawMessage(rubyRaw)
 		if seenText[it.Text] {
 			continue
 		}

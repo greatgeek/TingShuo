@@ -437,11 +437,12 @@ async function toggleWordUsage(w, div) {
     }
     if (!html) html = '<p class="hint">该词暂无关联例句。</p>';
     box.innerHTML = html;
-    // 绑定点播（阻止冒泡到词行——否则会触发 toggleWordUsage 的收起逻辑）
+    // 点播只走右侧 ▶；行本身只拦冒泡（防收起词卡），词上点击走查词浮层
     box.querySelectorAll('.usage-sent[data-sid]').forEach((row, i) => {
       const sid = row.dataset.sid;
       const it = (u.items || []).find(x2 => x2.sentence_id === sid);
-      row.onclick = (e) => {
+      const btn = row.querySelector('.play');
+      btn.onclick = (e) => {
         e.stopPropagation();
         const s = {
           id: it.sentence_id, text: it.text, ruby_tokens: it.ruby_tokens,
@@ -450,16 +451,16 @@ async function toggleWordUsage(w, div) {
         };
         playOne(s, i, row);
       };
+      row.onclick = (e) => e.stopPropagation();
     });
     box.querySelectorAll('.nb-usage-sent').forEach((row, i) => {
       const x = nbItems[i];
       const btn = row.querySelector('.play');
-      const say = (e) => {
+      btn.onclick = (e) => {
         e.stopPropagation();
         sayAudio(x.text, btn, false, x.ruby_tokens);
       };
-      row.onclick = say;
-      btn.onclick = say;
+      row.onclick = (e) => e.stopPropagation();
     });
   } catch (e) {
     box.innerHTML = '<p class="hint">加载失败：' + esc(e.message) + '</p>';
@@ -4135,7 +4136,7 @@ function nbExportAll() {
   toast('已导出 txt + csv 两个文件');
 }
 
-// 常用词组：展开词卡时显示在例句上方，点条目听发音。
+// 常用词组：展开词卡时显示在例句上方；点词组里的词查词，点右侧喇叭听发音。
 // 注音必须带给 TTS：Azure 把「大分」读成 おおいた（地名读法），要靠 ruby 纠回 だいぶ。
 function nbPhraseBlock(w) {
   const items = w.phrases || [];
@@ -4149,9 +4150,6 @@ function nbPhraseBlock(w) {
   items.forEach(p => {
     const row = document.createElement('div');
     row.className = 'nb-phrase';
-    row.tabIndex = 0;
-    row.setAttribute('role', 'button');
-    row.title = '点读词组';
     row.innerHTML = `<div class="wrap"><div class="txt">${rubyHTML(p.ruby_tokens) || esc(p.text)}</div><div class="zh">${esc(p.translation || '')}</div></div>`;
     const ask = document.createElement('button');
     ask.className = 'ai-ask';
@@ -4166,14 +4164,17 @@ function nbPhraseBlock(w) {
       });
     };
     row.appendChild(ask);
-    const spk = document.createElement('span');
+    const spk = document.createElement('button');
+    spk.type = 'button';
     spk.className = 'ph-play';
+    spk.title = '播放词组发音';
+    spk.setAttribute('aria-label', '播放词组发音');
     spk.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
     row.appendChild(spk);
-    const play = (e) => { e.stopPropagation(); nbSelectWord(w, row.closest('.wordrow')); sayAudio(p.text, spk, false, phraseSpeechRuby(w, p)); };
-    row.onclick = play;
-    row.onkeydown = (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(e); }
+    spk.onclick = (e) => {
+      e.stopPropagation();
+      nbSelectWord(w, row.closest('.wordrow'));
+      sayAudio(p.text, spk, false, phraseSpeechRuby(w, p));
     };
     box.appendChild(row);
   });
@@ -10086,6 +10087,7 @@ function dictLookupWord(surface, q) {
 function wsdOpen(sub) {
   const box = $('wsd');
   clearTimeout(WSD_HIDE_TIMER);
+  document.documentElement.classList.add('wsd-open');
   $('wsd-sub').textContent = sub || '';
   if (box.hidden) {
     box.hidden = false;
@@ -10102,7 +10104,10 @@ function wsdClose(immediate) {
   WSD_SEQ++;
   clearTimeout(WSD_HIDE_TIMER);
   box.classList.remove('open');
-  const done = () => { box.hidden = true; $('wsd-body').innerHTML = ''; };
+  const done = () => {
+    box.hidden = true; $('wsd-body').innerHTML = '';
+    document.documentElement.classList.remove('wsd-open');
+  };
   if (immediate) { done(); return; }
   WSD_HIDE_TIMER = setTimeout(done, 240);
 }
@@ -10233,21 +10238,25 @@ async function wsdFallback(q, btn) {
 
 $('wsfeed-scroll').addEventListener('scroll', wsfOnScroll, { passive: true });
 
-// 句子点词查询：生词本例句、语法本例句、课文本句子里的词点开查词浮层。
+// 句子点词查询：生词本例句、生词卡常用词组、生词库/背词用法例句、查词浮层例句、
+// 语法本例句、课文本句子里的词点开查词浮层。
 // 捕获阶段先截住，避免触发行级点播/跳转；刷视频字幕有自己的处理器（同一个浮层）。
 document.addEventListener('click', e => {
   const seg = e.target.closest ? e.target.closest('.wseg[data-s]') : null;
   if (!seg || seg.closest('.wscard')) return;
-  const host = seg.closest('.nb-sent .txt') ? 'nb'
-    : seg.closest('.gra-ex-text') ? 'gra'
-      : seg.closest('#rec-lines, #rec-focus') ? 'rec'
-        : '';
+  const host = seg.closest('.nb-sent .txt, .nb-phrase .txt') ? 'nb'
+    : seg.closest('.usage-sent .txt') ? 'usage'
+      : seg.closest('.dict-ex-jp') ? 'wsd'
+        : seg.closest('.gra-ex-text') ? 'gra'
+          : seg.closest('#rec-lines, #rec-focus') ? 'rec'
+            : '';
   if (!host) return;
   const q = (seg.dataset.q || seg.dataset.s || '').trim();
   if (!q || recIsPunct(q)) return;
   e.stopPropagation();
   if (host === 'nb' && PL && !PL.paused) nbPlayPause();
   if (host === 'rec' && REC_AUDIO) { try { REC_AUDIO.pause(); } catch (err) {} }
+  if (host === 'usage' || host === 'wsd') { try { wsStopAudio(); } catch (err) {} }
   stopPlay();
   dictLookupWord(seg.dataset.s, q);
 }, true);
@@ -10483,13 +10492,23 @@ $('wsfeed-scroll').addEventListener('error', (e) => {
 }, true);
 $('wsfeed-close').onclick = wsfClose;
 $('wsfeed-start').onclick = wsfStart;
-$('wsd-mask').onclick = wsdClose;
+// 遮罩点击关闭；拖动（位置偏移）不算点击，避免滑动手势误关浮层
+let WSD_MASK_DOWN = null;
+$('wsd-mask').addEventListener('pointerdown', e => { WSD_MASK_DOWN = { x: e.clientX, y: e.clientY }; });
+$('wsd-mask').addEventListener('click', e => {
+  const d = WSD_MASK_DOWN; WSD_MASK_DOWN = null;
+  if (d && (Math.abs(e.clientX - d.x) > 8 || Math.abs(e.clientY - d.y) > 8)) return;
+  wsdClose();
+});
 $('wsd-close').onclick = wsdClose;
+// 浮层内的点击不冒泡到背景页：否则点 ✕ 会触发页面上的"点外部收起"监听，
+// 目录面板被收起导致视口上方内容折叠，滚动锚定会把背景列表拽回顶部。
+$('wsd').addEventListener('click', e => e.stopPropagation());
 
-// 查词浮层下拉把手：跟手拖动，松手过阈值收起，否则回弹
+// 查词浮层下拉收起：把手和顶栏都能拖（跟手，松手过阈值收起，否则回弹）。
+// 顶栏/遮罩关掉 touch-action，手势不再漏到背后页面触发滚动和下拉刷新。
 (function initWsdGrab() {
   const box = $('wsd');
-  const grab = $('wsd-grab');
   const sheet = box.querySelector('.wsd-sheet');
   const mask = $('wsd-mask');
   let pid = null, startY = 0, dy = 0, lastY = 0, lastT = 0, vel = 0;
@@ -10499,17 +10518,19 @@ $('wsd-close').onclick = wsdClose;
     mask.style.transition = '';
     mask.style.opacity = '';
   };
-  grab.addEventListener('pointerdown', e => {
-    if (box.hidden) return;
+  sheet.addEventListener('pointerdown', e => {
+    if (box.hidden || pid !== null) return;
+    if (e.target.closest('.wsd-close')) return;
+    if (!e.target.closest('.wsd-grab, .wsd-head')) return;
     pid = e.pointerId;
     startY = lastY = e.clientY;
     lastT = performance.now();
     vel = 0; dy = 0;
     sheet.style.transition = 'none';
     mask.style.transition = 'none';
-    try { grab.setPointerCapture(pid); } catch (err) {}
+    try { sheet.setPointerCapture(pid); } catch (err) {}
   });
-  grab.addEventListener('pointermove', e => {
+  sheet.addEventListener('pointermove', e => {
     if (pid !== e.pointerId) return;
     dy = Math.max(0, e.clientY - startY);
     sheet.style.transform = 'translateY(' + dy + 'px)';
@@ -10520,13 +10541,13 @@ $('wsd-close').onclick = wsdClose;
       lastY = e.clientY; lastT = now;
     }
   });
-  grab.addEventListener('pointerup', e => {
+  sheet.addEventListener('pointerup', e => {
     if (pid !== e.pointerId) return;
     pid = null;
     reset();
     if (dy > 110 || (dy > 36 && vel > .55)) wsdClose();
   });
-  grab.addEventListener('pointercancel', e => {
+  sheet.addEventListener('pointercancel', e => {
     if (pid !== e.pointerId) return;
     pid = null;
     reset();
