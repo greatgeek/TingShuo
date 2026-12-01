@@ -3115,6 +3115,12 @@ body.wsfeed-on { overflow: hidden; }
   text-shadow: 0 1px 3px rgba(0,0,0,.9);
 }
 .wscard-ja mark { background: none; color: #ffd25e; }
+/* 字幕振假名：半号小字压在汉字上方；目标词高亮时读音同色系略淡 */
+.wscard-ja rt {
+  font-size: .5em; line-height: 1; font-weight: 500;
+  color: rgba(255,255,255,.82); letter-spacing: .02em;
+}
+.wscard-ja mark rt { color: rgba(255,210,94,.88); }
 .wscard-zh {
   margin: 0 auto; max-width: 720px;
   font-size: 15px; line-height: 1.45; color: rgba(255,255,255,.82);

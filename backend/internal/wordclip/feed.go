@@ -4,7 +4,9 @@ package wordclip
 // 缺原声且从没搜过的词顺带入队补抓；搜过没结果的词不自动重试，避免重复烧配额。
 
 import (
+	"encoding/json"
 	"net/http"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
@@ -24,6 +26,52 @@ type feedClip struct {
 	Episode    int    `json:"episode"`
 	ImageURL   string `json:"image_url"`
 	VideoURL   string `json:"video_url"`
+	Ruby       [][]any `json:"ruby"`
+}
+
+// clipRuby 把选句时存下的逐词读音整理成振假名 token：[[词面, 平假名读音|null], ...]。
+// 只给含汉字的词注音；读音须是纯假名，异常读音（与词面相同、夹汉字/拉丁）宁缺勿错。
+func clipRuby(tokensJSON string) [][]any {
+	var toks []struct {
+		S string `json:"s"`
+		R string `json:"r"`
+	}
+	if json.Unmarshal([]byte(tokensJSON), &toks) != nil || len(toks) == 0 {
+		return nil
+	}
+	out := make([][]any, 0, len(toks))
+	for _, t := range toks {
+		var rd any
+		if hasKanji(t.S) {
+			if r := rubyReading(t.R); r != "" {
+				rd = r
+			}
+		}
+		out = append(out, []any{t.S, rd})
+	}
+	return out
+}
+
+func hasKanji(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Scripts["Han"], r) {
+			return true
+		}
+	}
+	return false
+}
+
+func rubyReading(r string) string {
+	h := kataToHira(r)
+	if h == "" {
+		return ""
+	}
+	for _, c := range h {
+		if !(c >= 0x3041 && c <= 0x3096) && c != 0x30FC {
+			return ""
+		}
+	}
+	return h
 }
 
 type feedCard struct {
@@ -85,7 +133,8 @@ func (h *Handler) Feed(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(c.match_start, 0), COALESCE(c.match_end, 0),
 		       COALESCE(c.start_ms, 0), COALESCE(c.end_ms, 0),
 		       COALESCE(c.media_name, ''), COALESCE(c.episode, 0),
-		       COALESCE(c.image_url, ''), COALESCE(c.video_url, '')
+		       COALESCE(c.image_url, ''), COALESCE(c.video_url, ''),
+		       COALESCE(c.tokens::text, '[]')
 		FROM notebook_word nw
 		JOIN word w ON w.id = nw.word_id
 		LEFT JOIN word_clip c ON c.word_key = word_clip_key(w.surface, w.reading)
@@ -102,11 +151,12 @@ func (h *Handler) Feed(w http.ResponseWriter, r *http.Request) {
 	keys := []string{}
 	for rows.Next() {
 		var id, surface, reading, meaning, key string
+		var tokensJSON string
 		var c feedClip
 		if err := rows.Scan(&id, &surface, &reading, &meaning, &key,
 			&c.SegmentID, &c.TextJa, &c.TextZh,
 			&c.MatchStart, &c.MatchEnd, &c.StartMs, &c.EndMs,
-			&c.MediaName, &c.Episode, &c.ImageURL, &c.VideoURL); err != nil {
+			&c.MediaName, &c.Episode, &c.ImageURL, &c.VideoURL, &tokensJSON); err != nil {
 			httpx.Err(w, httpx.Internal(err.Error()))
 			return
 		}
@@ -121,6 +171,7 @@ func (h *Handler) Feed(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		c.DurationMs = c.EndMs - c.StartMs
+		c.Ruby = clipRuby(tokensJSON)
 		if h.mediaRoot != "" {
 			if c.ImageURL != "" {
 				c.ImageURL = clipMediaPath("image", c.SegmentID, c.ImageURL)

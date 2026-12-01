@@ -9551,13 +9551,46 @@ function wsfCardOffset(card, sc) {
 
 function wsfKey() { return 'ts_wsfeed_' + WSF.dirId; }
 
-// 目标词高亮按 rune 偏移切，避免 UTF-16 代理对把位置切错（生僻字/扩展汉字）
-function wsfJaHTML(text, start, end) {
-  const rs = Array.from(text || '');
-  if (!(start >= 0 && end > start && end <= rs.length)) return esc(text || '');
-  return esc(rs.slice(0, start).join('')) +
-    '<mark>' + esc(rs.slice(start, end).join('')) + '</mark>' +
-    esc(rs.slice(end).join(''));
+// 字幕逐词注音：服务端按选句分词给 ruby（[[词面, 平假名读音|null]]），
+// 目标词高亮按 rune 偏移切（避免 UTF-16 代理对切错）；无注音数据时回落纯文本高亮。
+function wsfJaHTML(c) {
+  const text = c.text_ja || '';
+  const start = c.match_start, end = c.match_end;
+  const rs = Array.from(text);
+  const ok = start >= 0 && end > start && end <= rs.length;
+  let rt = Array.isArray(c.ruby) ? c.ruby : null;
+  if (rt) {
+    let total = 0;
+    for (const t of rt) total += Array.from((t && t[0]) || '').length;
+    if (total !== rs.length) rt = null;
+  }
+  if (!rt || !rt.length) {
+    if (!ok) return esc(text);
+    return esc(rs.slice(0, start).join('')) +
+      '<mark>' + esc(rs.slice(start, end).join('')) + '</mark>' +
+      esc(rs.slice(end).join(''));
+  }
+  let off = 0, html = '';
+  for (const t of rt) {
+    const w = (t && t[0]) || '', r = (t && t[1]) || '';
+    const ws = Array.from(w), n = ws.length;
+    const inner = rubyWordHTML(w, r);
+    const inB = Math.max(off, start), inE = Math.min(off + n, ok ? end : 0);
+    if (ok && inB < inE) {
+      if (inB === off && inE === off + n) {
+        html += '<mark>' + inner + '</mark>';
+      } else {
+        // 注音 token 与高亮边界错位时优先保证高亮精确（数据正常时不会走到）
+        html += esc(ws.slice(0, inB - off).join('')) +
+          '<mark>' + esc(ws.slice(inB - off, inE - off).join('')) + '</mark>' +
+          esc(ws.slice(inE - off).join(''));
+      }
+    } else {
+      html += inner;
+    }
+    off += n;
+  }
+  return html;
 }
 
 function wsfCardHTML(c, i) {
@@ -9567,7 +9600,7 @@ function wsfCardHTML(c, i) {
     <div class="wscard-shade"></div>
     <div class="wscard-word">${esc(c.surface)}${c.reading ? `<span>${esc(c.reading)}</span>` : ''}<em>${c.clip_index}/${c.clip_total}</em></div>
     <div class="wscard-subs">
-      <p class="wscard-ja">${wsfJaHTML(c.text_ja, c.match_start, c.match_end)}</p>
+      <p class="wscard-ja">${wsfJaHTML(c)}</p>
       ${c.text_zh ? `<p class="wscard-zh">${esc(c.text_zh)}</p>` : ''}
     </div>
     <div class="wscard-paused">
