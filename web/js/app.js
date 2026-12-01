@@ -9606,8 +9606,8 @@ async function wsfeedOpen() {
 async function wsfLoad(resume) {
   const dirId = WSF.dirId;
   if (!dirId) return;
-  // 手势/惯性中不重建卡片，落定后再拉，避免脚下换片
-  if (resume && (wsfTouch || Date.now() - WSF.lastScrollAt < 500)) {
+  // 手势/惯性/换词动画中不重建卡片，落定后再拉，避免脚下换片
+  if (resume && (wsfTouch || WSF.jumpAnim || Date.now() - WSF.lastScrollAt < 500)) {
     if (WSF.pollTimer) clearTimeout(WSF.pollTimer);
     WSF.pollTimer = setTimeout(() => wsfLoad(true), 800);
     return;
@@ -9670,8 +9670,12 @@ function wsfRender(resume) {
   const start = $('wsfeed-start');
   const n = WSF.items.length;
   if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
-  if (wsfClampTimer) { clearTimeout(wsfClampTimer); wsfClampTimer = 0; }
-  wsfClamp = null;
+  wsfStopTween();
+  wsfDrag = null;
+  sc.classList.remove('nosnap');
+  sc.style.transition = '';
+  sc.style.transform = '';
+  WSF.jumpAnim = false;
   // 重建前记住当前这条播到哪、是不是用户主动暂停的
   const keepEl = sc.querySelector('.wscard.wscard-active');
   const keepV = keepEl ? keepEl.querySelector('video') : null;
@@ -9776,36 +9780,34 @@ function wsfPlay(i) {
   }
 }
 
-// 左右滑按词跳：dir=1 下一个词的第一条，dir=-1 上一个词的第一条；到头不动
+// 左右滑按词跳：dir=1 下一个词的第一条，dir=-1 上一个词的第一条；到头不动。
+// 调用前旧卡已被手势拖着位移，这里从当前位置继续扫出，换页后新卡轻扫滑入。
 function wsfWordJump(dir) {
-  if (!WSF.items.length || !WSF.wordStarts.length) return;
-  if (WSF.jumpAnim) return;
-  wsfClamp = null;
-  let wi = 0;
-  for (let k = 0; k < WSF.wordStarts.length; k++) {
-    if (WSF.wordStarts[k] <= WSF.idx) wi = k; else break;
-  }
-  const target = WSF.wordStarts[wi + dir];
-  if (target === undefined) return;
+  if (!WSF.items.length || !WSF.wordStarts.length || WSF.jumpAnim) return;
+  const target = wsfWordTarget(dir);
+  if (target < 0) return;
   const sc = $('wsfeed-scroll');
   const cards = sc.querySelectorAll('.wscard');
   const card = cards[target];
-  if (!card) return;
   const old = cards[WSF.idx];
-  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (!old || reduce) {
+  if (!card) return;
+  if (!old || wsfReducedMotion()) {
+    wsfFollowClear(old);
+    sc.classList.remove('nosnap');
     sc.scrollTop = wsfCardOffset(card, sc);
     wsfSetActive(target);
     if (WSF.unlocked) wsfPlay(target);
     return;
   }
-  // 横滑轻扫：旧页先扫出，换页后新页带微倾滑入回正
-  const nd = dir > 0 ? 'next' : 'prev';
   WSF.jumpAnim = true;
-  old.classList.add('wsj-out-' + nd);
+  const nd = dir > 0 ? 'next' : 'prev';
+  old.style.transition = 'transform .15s ease-in, opacity .15s ease-in';
+  old.style.transform = `translate3d(${dir > 0 ? '-100%' : '100%'}, 0, 0)`;
+  old.style.opacity = '0';
   setTimeout(() => {
-    old.classList.remove('wsj-out-' + nd);
-    if ($('wsfeed').hidden) { WSF.jumpAnim = false; return; }
+    wsfFollowClear(old);
+    sc.classList.remove('nosnap');
+    if ($('wsfeed').hidden || !card.isConnected) { WSF.jumpAnim = false; return; }
     sc.scrollTop = wsfCardOffset(card, sc);
     wsfSetActive(target);
     if (WSF.unlocked) wsfPlay(target);
@@ -9816,7 +9818,7 @@ function wsfWordJump(dir) {
       card.classList.remove('wsj-enter-' + nd, 'wsj-enter-run');
       WSF.jumpAnim = false;
     }, 280);
-  }, 130);
+  }, 150);
 }
 
 // 停手约 200ms 后才起播当前卡；用户主动暂停的卡不自动播
@@ -9837,6 +9839,7 @@ function wsfSchedulePlay(delay) {
 function wsfRealign(keepIdx) {
   const sc = $('wsfeed-scroll');
   if (!sc || $('wsfeed').hidden) return;
+  sc.classList.remove('nosnap');
   const card = sc.querySelectorAll('.wscard')[keepIdx === undefined ? WSF.idx : keepIdx];
   if (!card) return;
   sc.scrollTop = wsfCardOffset(card, sc);
@@ -9870,8 +9873,15 @@ function wsfClose() {
   if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
   if (WSF.playTimer) { clearTimeout(WSF.playTimer); WSF.playTimer = 0; }
   if (wsfVPTimer) { clearTimeout(wsfVPTimer); wsfVPTimer = 0; }
-  if (wsfClampTimer) { clearTimeout(wsfClampTimer); wsfClampTimer = 0; }
-  wsfClamp = null;
+  wsfStopTween();
+  wsfDrag = null;
+  wsfTouch = null;
+  WSF.jumpAnim = false;
+  const wsc = $('wsfeed-scroll');
+  wsc.classList.remove('nosnap');
+  wsc.style.transition = '';
+  wsc.style.transform = '';
+  wsc.querySelectorAll('.wscard').forEach(c => wsfFollowClear(c));
   WSF.resumeOnShow = false; WSF.vpAnchor = -1; WSF.lastScrollAt = 0;
   $('wsfeed').querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
   $('wsfeed').hidden = true;
@@ -9919,54 +9929,217 @@ function wsfToggleCurrent() {
 }
 
 $('wsfeed-scroll').addEventListener('scroll', wsfOnScroll, { passive: true });
-let wsfTouch = null;
-let wsfClamp = null, wsfClampTimer = 0;
-// 竖滑一次最多翻一条：安卓惯性偶发会连甩好几张卡，落定后发现越过相邻卡就拉回来
-function wsfClampTick() {
-  wsfClampTimer = 0;
-  if (!wsfClamp) return;
-  if ($('wsfeed').hidden || !WSF.items.length || wsfTouch || WSF.jumpAnim || Date.now() > wsfClamp.until) {
-    wsfClamp = null;
-    return;
-  }
-  if (Date.now() - WSF.lastScrollAt < 140) {
-    wsfClampTimer = setTimeout(wsfClampTick, 90);
-    return;
-  }
-  const from = wsfClamp.from;
-  wsfClamp = null;
-  const landed = WSF.idx;
-  if (Math.abs(landed - from) <= 1) return;
-  const target = from + (landed > from ? 1 : -1);
-  const sc = $('wsfeed-scroll');
-  const card = sc.querySelectorAll('.wscard')[target];
-  if (!card) return;
-  sc.scrollTo({ top: wsfCardOffset(card, sc), behavior: 'smooth' });
+
+// ===== 触摸手势：跟手拖拽，松手按距离/速度落定 =====
+// 竖滑：拖动跟手（一次手势最多跨一卡，再多给阻尼），松手按距离/速度缓动落定到相邻卡，首尾回弹。
+// 横滑：当前卡跟着手指横移，松手过阈值换到相邻词的第一条，否则弹回。
+let wsfTouch = null;   // 拖动中标记（轮询刷新/起播防抖用）
+let wsfDrag = null;    // 当前手势
+let wsfTweenRAF = 0;   // 竖滑落定的缓动帧
+
+function wsfScrollEl() { return $('wsfeed-scroll'); }
+function wsfCards() { return wsfScrollEl().querySelectorAll('.wscard'); }
+function wsfReducedMotion() {
+  return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
+
+function wsfStopTween() {
+  if (wsfTweenRAF) { cancelAnimationFrame(wsfTweenRAF); wsfTweenRAF = 0; }
+}
+
+// 从当前滚动位置减速落定到 toTop
+function wsfTweenScroll(toTop, dur) {
+  const sc = wsfScrollEl();
+  wsfStopTween();
+  sc.classList.add('nosnap');
+  const from = sc.scrollTop;
+  const delta = toTop - from;
+  const done = () => {
+    if (!wsfTouch && !wsfDrag) sc.classList.remove('nosnap');
+  };
+  if (Math.abs(delta) < 1 || !dur) { sc.scrollTop = toTop; done(); return; }
+  const t0 = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / dur);
+    sc.scrollTop = from + delta * (1 - Math.pow(1 - p, 3));
+    if (p < 1) { wsfTweenRAF = requestAnimationFrame(step); }
+    else { wsfTweenRAF = 0; sc.scrollTop = toTop; done(); }
+  };
+  wsfTweenRAF = requestAnimationFrame(step);
+}
+
+// 左右滑的落点：相邻词的起始卡；-1 = 到头
+function wsfWordTarget(dir) {
+  if (!WSF.items.length || !WSF.wordStarts.length) return -1;
+  let wi = 0;
+  for (let k = 0; k < WSF.wordStarts.length; k++) {
+    if (WSF.wordStarts[k] <= WSF.idx) wi = k; else break;
+  }
+  const t = WSF.wordStarts[wi + dir];
+  return t === undefined ? -1 : t;
+}
+
+function wsfFollowClear(card) {
+  if (!card) return;
+  card.style.transition = '';
+  card.style.transform = '';
+  card.style.opacity = '';
+}
+
+function wsfFollowBack(card) {
+  if (!card) return;
+  card.style.transition = 'transform .18s cubic-bezier(.2,.7,.3,1), opacity .18s ease-out';
+  card.style.transform = 'translate3d(0,0,0)';
+  card.style.opacity = '';
+  clearTimeout(card._wsFb);
+  card._wsFb = setTimeout(() => wsfFollowClear(card), 220);
+}
+
+// 手指速度（最近约 100ms 的样本，px/ms）
+function wsfDragVel(d, x, y) {
+  const s = (d.samples || []).concat([{ x, y, t: Date.now() }]);
+  if (s.length < 2) return { vx: 0, vy: 0 };
+  const last = s[s.length - 1];
+  let first = s[0];
+  for (let i = s.length - 1; i >= 0; i--) {
+    first = s[i];
+    if (last.t - s[i].t >= 100) break;
+  }
+  const dt = Math.max(1, last.t - first.t);
+  return { vx: (last.x - first.x) / dt, vy: (last.y - first.y) / dt };
+}
+
+// 手势被系统打断（多指/来电等）：卡片和回弹复位
+function wsfDragAbort(d) {
+  if (!d) return;
+  const sc = wsfScrollEl();
+  sc.style.transition = 'transform .2s ease-out';
+  sc.style.transform = '';
+  setTimeout(() => { sc.style.transition = ''; }, 220);
+  if (d.axis === 'x') { sc.classList.remove('nosnap'); wsfFollowBack(d.card); }
+  else if (d.axis === 'y') {
+    const card = wsfCards()[d.idx0];
+    if (card) wsfTweenScroll(wsfCardOffset(card, sc), 200);
+  } else sc.classList.remove('nosnap');
+}
+
 $('wsfeed-scroll').addEventListener('touchstart', (e) => {
   WSF.lastTouchAt = Date.now();
-  wsfTouch = (!WSF.unlocked || e.touches.length !== 1) ? null
-    : { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), idx: WSF.idx };
-}, { passive: true });
-$('wsfeed-scroll').addEventListener('touchcancel', () => { wsfTouch = null; WSF.lastTouchAt = Date.now(); }, { passive: true });
-$('wsfeed-scroll').addEventListener('touchend', (e) => {
-  if (!wsfTouch) return;
-  WSF.lastTouchAt = Date.now();
-  const t = e.changedTouches[0];
-  const dx = t.clientX - wsfTouch.x;
-  const dy = t.clientY - wsfTouch.y;
-  const dur = Date.now() - wsfTouch.t;
-  const fromIdx = wsfTouch.idx;
-  wsfTouch = null;
-  if (dur <= 800 && Math.abs(dx) >= 56 && Math.abs(dx) >= Math.abs(dy) * 1.4) {
-    WSF.swipeSuppress = Date.now() + 400;
-    wsfWordJump(dx < 0 ? 1 : -1);
+  if (!WSF.unlocked || e.touches.length !== 1 || WSF.jumpAnim) {
+    wsfTouch = null; wsfDrag = null;
     return;
   }
-  if (Math.abs(dy) >= 40 && Math.abs(dy) > Math.abs(dx) * 1.1) {
-    wsfClamp = { from: fromIdx, until: Date.now() + 2500 };
-    if (wsfClampTimer) clearTimeout(wsfClampTimer);
-    wsfClampTimer = setTimeout(wsfClampTick, 90);
+  const sc = wsfScrollEl();
+  const t = e.touches[0];
+  wsfStopTween();
+  sc.classList.add('nosnap');
+  sc.style.transition = '';
+  sc.style.transform = '';
+  wsfTouch = { t: Date.now() };
+  wsfDrag = {
+    x0: t.clientX, y0: t.clientY, t0: Date.now(),
+    top0: sc.scrollTop, idx0: WSF.idx,
+    axis: '', moved: false, samples: [],
+    card: null, target: -1, hdir: 0,
+  };
+}, { passive: true });
+
+$('wsfeed-scroll').addEventListener('touchmove', (e) => {
+  const d = wsfDrag;
+  if (!d || !wsfTouch) return;
+  if (e.touches.length > 1) { // 双指：让位给缩放
+    wsfDrag = null; wsfTouch = null;
+    wsfDragAbort(d);
+    return;
+  }
+  const t = e.touches[0];
+  const dx = t.clientX - d.x0;
+  const dy = t.clientY - d.y0;
+  if (!d.axis) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+    d.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'x' : 'y';
+    if (d.axis === 'x') {
+      d.card = wsfCards()[WSF.idx] || null;
+      d.hdir = dx < 0 ? 1 : -1;
+      d.target = wsfWordTarget(d.hdir);
+    }
+  }
+  e.preventDefault();
+  d.moved = true;
+  const now = Date.now();
+  if (!d.samples.length || now - d.samples[d.samples.length - 1].t >= 16) {
+    d.samples.push({ x: t.clientX, y: t.clientY, t: now });
+    if (d.samples.length > 8) d.samples.shift();
+  }
+  const sc = wsfScrollEl();
+  if (d.axis === 'y') {
+    const h = sc.clientHeight || 1;
+    const maxTop = Math.max(0, sc.scrollHeight - h);
+    const lo = Math.max(0, d.top0 - h);
+    const hi = Math.min(maxTop, d.top0 + h);
+    let want = d.top0 - dy;
+    if (want < lo) want = lo - (lo - want) * 0.18;
+    if (want > hi) want = hi + (want - hi) * 0.18;
+    // 橡皮筋按原始越界量算（want 已被 0.18 衰减，再乘 0.3 会几乎看不出位移）
+    let rb = 0;
+    if (want < 0) rb = dy - d.top0;
+    else if (want > maxTop) rb = -(d.top0 - dy - maxTop);
+    sc.scrollTop = Math.min(maxTop, Math.max(0, want));
+    sc.style.transform = rb ? `translate3d(0, ${Math.max(-70, Math.min(70, rb * 0.3))}px, 0)` : '';
+  } else {
+    const hd = dx < 0 ? 1 : -1;
+    if (hd !== d.hdir) { d.hdir = hd; d.target = wsfWordTarget(hd); }
+    let tx = dx;
+    if (d.target < 0) tx *= 0.35; // 到头：阻力更大
+    else if (Math.abs(tx) > 130) tx = Math.sign(tx) * (130 + (Math.abs(tx) - 130) * 0.35);
+    if (d.card) {
+      d.card.style.transition = 'none';
+      d.card.style.transform = `translate3d(${tx}px, 0, 0)`;
+      d.card.style.opacity = String(Math.max(.6, 1 - Math.abs(tx) / 520));
+    }
+  }
+}, { passive: false });
+
+$('wsfeed-scroll').addEventListener('touchcancel', () => {
+  WSF.lastTouchAt = Date.now();
+  const d = wsfDrag;
+  wsfDrag = null; wsfTouch = null;
+  wsfDragAbort(d);
+}, { passive: true });
+
+$('wsfeed-scroll').addEventListener('touchend', (e) => {
+  WSF.lastTouchAt = Date.now();
+  const d = wsfDrag;
+  wsfDrag = null;
+  wsfTouch = null;
+  if (!d) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - d.x0;
+  const dy = t.clientY - d.y0;
+  const sc = wsfScrollEl();
+  if (d.moved) WSF.swipeSuppress = Date.now() + 400;
+  if (!d.axis) return; // 点按：交给 click
+  const v = wsfDragVel(d, t.clientX, t.clientY);
+  if (d.axis === 'y') {
+    const h = sc.clientHeight || 1;
+    const dist = Math.abs(dy);
+    const dir = dy < 0 ? 1 : -1; // 往上滑 → 下一条
+    const commit = dist >= h * 0.16 || (Math.abs(v.vy) >= 0.35 && dist >= 18);
+    let target = d.idx0 + (commit ? dir : 0);
+    target = Math.max(0, Math.min(WSF.items.length - 1, target));
+    // 首尾回弹复位
+    sc.style.transition = 'transform .2s ease-out';
+    sc.style.transform = '';
+    setTimeout(() => { sc.style.transition = ''; }, 220);
+    const card = wsfCards()[target];
+    if (!card) return;
+    if (wsfReducedMotion()) { sc.classList.remove('nosnap'); sc.scrollTop = wsfCardOffset(card, sc); return; }
+    wsfTweenScroll(wsfCardOffset(card, sc), commit ? 280 : 210);
+  } else {
+    sc.classList.remove('nosnap');
+    const commit = (Math.abs(dx) >= 56 || (Math.abs(v.vx) >= 0.3 && Math.abs(dx) >= 24)) && d.target >= 0;
+    if (commit) wsfWordJump(dx < 0 ? 1 : -1);
+    else wsfFollowBack(d.card);
   }
 }, { passive: true });
 $('wsfeed-scroll').addEventListener('click', (e) => {
@@ -10009,6 +10182,9 @@ document.addEventListener('visibilitychange', () => {
   const card = $('wsfeed-scroll').querySelector('.wscard.wscard-active');
   const v = card ? card.querySelector('video') : null;
   if (document.hidden) {
+    wsfStopTween();
+    wsfDrag = null; wsfTouch = null;
+    $('wsfeed-scroll').classList.remove('nosnap');
     WSF.resumeOnShow = WSF.unlocked && !!card && !card.classList.contains('paused');
     if (v && !v.paused) { try { v.pause(); } catch (e) {} }
     return;
@@ -10032,10 +10208,14 @@ addEventListener('keydown', (e) => {
   } else if (e.key === 'ArrowDown' || e.key === 'PageDown') {
     e.preventDefault(); e.stopPropagation();
     const sc = $('wsfeed-scroll');
+    wsfStopTween();
+    sc.classList.remove('nosnap');
     sc.scrollTo({ top: (WSF.idx + 1) * sc.clientHeight, behavior: 'smooth' });
   } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
     e.preventDefault(); e.stopPropagation();
     const sc = $('wsfeed-scroll');
+    wsfStopTween();
+    sc.classList.remove('nosnap');
     sc.scrollTo({ top: (WSF.idx - 1) * sc.clientHeight, behavior: 'smooth' });
   }
 }, true);

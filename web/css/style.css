@@ -3056,23 +3056,17 @@ body.wsfeed-on { overflow: hidden; }
 }
 .wsfeed-scroll::-webkit-scrollbar { display: none; }
 .wsfeed-scroll.locked { overflow: hidden; }
+/* 手势/缓动期间由 JS 逐帧驱动 scrollTop，必须关掉吸附，否则每次赋值都被吸回卡点 */
+.wsfeed-scroll.nosnap { scroll-snap-type: none; }
 .wscard {
   position: relative; height: 100%;
   scroll-snap-align: start; scroll-snap-stop: always;
   display: flex; align-items: center; justify-content: center;
   background: #000; overflow: hidden;
-  touch-action: pan-y pinch-zoom;
+  touch-action: pinch-zoom;
   user-select: none;
 }
-/* 左右滑换词：旧页先往滑动方向轻扫出，新页带微倾从另一侧滑入回正 */
-.wscard.wsj-out-next {
-  transform: translate3d(-26%, 0, 0) scale(.985); opacity: .45;
-  transition: transform .13s ease-in, opacity .13s ease-in;
-}
-.wscard.wsj-out-prev {
-  transform: translate3d(26%, 0, 0) scale(.985); opacity: .45;
-  transition: transform .13s ease-in, opacity .13s ease-in;
-}
+/* 左右滑换词：新页带微倾从另一侧滑入回正（旧页的扫出由 JS 跟手位置衔接） */
 .wscard.wsj-enter-next {
   transform: translate3d(30%, 0, 0) scale(.985) rotate(1.2deg); opacity: .35;
   transition: none;
