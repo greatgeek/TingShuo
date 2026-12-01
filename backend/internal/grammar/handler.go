@@ -146,6 +146,7 @@ type point struct {
 	Pattern   string          `json:"pattern"`
 	Formation string          `json:"formation"`
 	Body      json.RawMessage `json:"body"`
+	ClipCount int             `json:"clip_count"`
 	Examples  []example       `json:"examples"`
 }
 
@@ -167,7 +168,8 @@ func (h *Handler) Lesson(w http.ResponseWriter, r *http.Request) {
 
 	points := []point{}
 	rows, err := h.pool.Query(r.Context(), `
-		SELECT id, seq, section, pattern, formation, body
+		SELECT id, seq, section, pattern, formation, body,
+		       (SELECT count(*) FROM grammar_clip gc WHERE gc.point_id = grammar_point.id)
 		FROM grammar_point WHERE book = $1 AND lesson_no = $2 ORDER BY seq`, book, no)
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
@@ -177,7 +179,7 @@ func (h *Handler) Lesson(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var p point
 		var body []byte
-		if err := rows.Scan(&p.ID, &p.Seq, &p.Section, &p.Pattern, &p.Formation, &body); err != nil {
+		if err := rows.Scan(&p.ID, &p.Seq, &p.Section, &p.Pattern, &p.Formation, &body, &p.ClipCount); err != nil {
 			rows.Close()
 			httpx.Err(w, httpx.Internal(err.Error()))
 			return

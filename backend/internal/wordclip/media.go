@@ -73,10 +73,15 @@ func (h *Handler) Media(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, httpx.NewError(http.StatusServiceUnavailable, "MEDIA_DISABLED", "媒体目录未配置"))
 		return
 	}
+	// 片段的回源地址可能来自生词原声，也可能来自语法点原声（共用一套缓存转发）
 	var upstream string
-	if err := h.pool.QueryRow(r.Context(),
-		`SELECT `+col+` FROM word_clip WHERE segment_id = $1 AND `+col+` <> '' LIMIT 1`,
-		segID).Scan(&upstream); err != nil {
+	if err := h.pool.QueryRow(r.Context(), `
+		SELECT u.url FROM (
+			SELECT `+col+` AS url FROM word_clip WHERE segment_id = $1 AND `+col+` <> ''
+			UNION ALL
+			SELECT `+col+` FROM grammar_clip WHERE segment_id = $1 AND `+col+` <> ''
+		) u
+		LIMIT 1`, segID).Scan(&upstream); err != nil {
 		httpx.Err(w, httpx.NotFound("片段不存在"))
 		return
 	}

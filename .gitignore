@@ -36,3 +36,6 @@ web/media/podcast/
 
 # ===== 原声片段媒体缓存（服务端回源后落盘，不入公开仓库）=====
 web/media/clips/
+
+# ===== 语法点原声跑批产物（逐点 JSON / 搜索缓存 / SQL，不入公开仓库）=====
+tools/grammarclips/out/

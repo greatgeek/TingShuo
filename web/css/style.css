@@ -2475,6 +2475,8 @@ body.rec-playing #sc-recite-play { padding-bottom: 104px; }
 .gra-chev { flex: none; color: var(--ink3); font-size: 11px; transition: transform .15s; }
 .gra-point.open .gra-chev { transform: rotate(180deg); }
 .gra-point-body { padding: 0 16px 16px; border-top: 1px dashed var(--line); }
+.gra-clip-btn.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.gra-clips { margin-top: 10px; }
 .gra-formation {
   margin: 10px 0 4px; padding: 8px 10px; border-radius: var(--r-sm);
   background: var(--surface-2); font-size: 13px; color: var(--ink2); line-height: 1.7;

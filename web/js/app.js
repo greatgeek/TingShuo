@@ -491,6 +491,8 @@ const CLIP_MEM = new Map();
 const CLIP_META = new Map();
 const NB_CLIP_MEM = new Map();
 const NB_CLIP_META = new Map();
+// 语法点影视原声：内容全局、只读，按 point id 缓存
+const GRA_CLIP_MEM = new Map();
 
 // 原声面板注册给键盘路由的控制器 {alive, step, toggle}；面板销毁或重绘时置空
 let NB_CLIPS_CTL = null;
@@ -613,6 +615,7 @@ function wclipRender(box, clips, w, opts, state) {
     const ask = card.querySelector('.wclip-ask');
     if (ask) ask.onclick = (e) => {
       e.stopPropagation();
+      if (opts.ask) { opts.ask(c); return; }
       openAiAsk({ text: c.text_ja, translation: c.text_zh || c.text_en || '' }, w);
     };
     const a = card.querySelector('.wclip-audio');
@@ -712,6 +715,139 @@ async function wclipExpand(box, clips, w, opts, meta) {
     toast('获取更多失败：' + e.message);
     if (box.isConnected) wclipRender(box, clips, w, opts, { meta });
   }
+}
+
+// loadGraClips 拉取语法点的影视原声（离线预生成，只读；面板内本地分批展示）。
+async function loadGraClips(p, box) {
+  if (!box) return;
+  if (!box._stopBubble) {
+    box._stopBubble = true;
+    box.addEventListener('click', e => e.stopPropagation());
+  }
+  const cached = GRA_CLIP_MEM.get(p.id);
+  if (cached && cached.length) { graClipRender(box, cached, p); return; }
+  box.innerHTML = '<p class="hint">加载原声…</p>';
+  try {
+    const r = await api('/grammar/points/' + p.id + '/clips');
+    if (!box.isConnected) return;
+    const items = r.items || [];
+    if (!items.length) { box.innerHTML = '<p class="hint">这个语法点还没有合适的原声片段</p>'; return; }
+    GRA_CLIP_MEM.set(p.id, items);
+    graClipRender(box, items, p);
+  } catch (e) {
+    if (box.isConnected) box.innerHTML = `<p class="hint">加载失败：${esc(e.message)}</p>`;
+  }
+}
+
+// graClipRender 语法点横滑剧照条：先铺 3 条，点「获取更多」或滑到尾部再铺下一批。
+// 片段是离线预生成好的，纯本地分批展示，无后端补抓。
+function graClipRender(box, clips, p) {
+  clipStopAll();
+  const total = clips.length;
+  let n = Math.min(3, total);
+  let sel = 0;
+  box.innerHTML = `<div class="nb-clips-head"><span class="usage-head">影视原声</span>
+    <span class="nb-clips-count"></span></div>
+    <div class="wclip-strip"></div><div class="wclip-detail"></div>
+    <audio class="wclip-audio" preload="none"></audio>`;
+
+  const countEl = box.querySelector('.nb-clips-count');
+  const strip = box.querySelector('.wclip-strip');
+  const detail = box.querySelector('.wclip-detail');
+  const audio = box.querySelector('audio');
+  const thumbs = [];
+  const countText = () => n < total ? `${n} / ${total} 条` : `共 ${total} 条 · 点剧照听原声`;
+  const moreBtnHTML = () => n < total
+    ? '<button class="wclip-swap gra-clips-more" data-act="more">＋ 获取更多</button>' : '';
+  const fillDetail = (i) => {
+    const c = clips[i];
+    const src = [c.media_name || '原声',
+      c.episode_title || (c.episode ? '第' + c.episode + '集' : '')].filter(Boolean).join(' · ');
+    const zh = c.text_zh || c.text_en || '';
+    const lang = c.zh_source === 'en' ? '<span class="wclip-lang">EN</span>' : '';
+    detail.innerHTML = `<div class="wclip-line">
+      <div class="wclip-text">${clipTextHTML(c)}</div>
+      <button class="ai-ask wclip-ask" title="就这句问 AI">问AI</button>
+    </div>
+      ${zh ? `<div class="wclip-zh">${lang}${esc(zh)}</div>` : ''}
+      <div class="wclip-foot"><span class="wclip-src">${esc(src)}</span>${moreBtnHTML()}</div>`;
+    detail.querySelector('.wclip-ask').onclick = (e) => {
+      e.stopPropagation();
+      openAiAskGrammarClip(p, c);
+    };
+  };
+  const setOn = (on) => {
+    thumbs.forEach((t, i) => {
+      const icon = t.querySelector('.wclip-play');
+      const active = on && i === sel;
+      t.classList.toggle('on', active);
+      if (icon) icon.textContent = active ? '⏸' : '▶';
+    });
+  };
+  const playAt = (i) => {
+    const c = clips[i];
+    if (!c.audio_url) { toast('这条没有音频'); return; }
+    if (sel === i && audio.src) {
+      if (!audio.paused) { audio.pause(); return; }
+      if (!audio.ended) { audio.play().catch(() => toast('音频播放失败')); return; }
+    }
+    sel = i;
+    thumbs.forEach((t, j) => t.classList.toggle('sel', j === i));
+    fillDetail(i);
+    clipPauseOthers(audio);
+    audio.src = c.audio_url;
+    audio.play().catch(() => toast('音频播放失败'));
+  };
+  const makeThumb = (c, i) => {
+    const t = document.createElement('button');
+    t.className = 'wclip-thumb' + (i === 0 ? ' sel' : '');
+    t.title = `播放第 ${i + 1} 条原声`;
+    t.innerHTML = `${c.image_url ? `<img src="${esc(c.image_url)}" alt="" decoding="async" loading="lazy">` : '<span class="wclip-thumb-ph"></span>'}
+      <span class="wclip-play">▶</span>`;
+    t.onclick = (e) => { e.stopPropagation(); playAt(i); };
+    return t;
+  };
+  // expandLocal 只追加剧照与计数，不重绘面板，不打断滚动与正在播的音频
+  const expandLocal = () => {
+    if (n >= total) return false;
+    const from = n;
+    n = Math.min(n + 3, total);
+    for (let i = from; i < n; i++) {
+      const t = makeThumb(clips[i], i);
+      thumbs.push(t);
+      strip.appendChild(t);
+    }
+    countEl.textContent = countText();
+    if (n >= total) {
+      const btn = detail.querySelector('.gra-clips-more');
+      if (btn) btn.remove();
+    }
+    return true;
+  };
+  // 宽屏铺得下就继续铺，避免横条不可滚导致「滑到尾」永不触发
+  const fillIfFits = () => {
+    while (n < total && strip.scrollWidth <= strip.clientWidth + 4) expandLocal();
+  };
+  const autoExpand = () => {
+    if (strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 48) {
+      if (expandLocal()) fillIfFits();
+    }
+  };
+
+  clips.slice(0, n).forEach((c, i) => { const t = makeThumb(c, i); thumbs.push(t); strip.appendChild(t); });
+  countEl.textContent = countText();
+  fillDetail(0);
+  fillIfFits();
+  strip.addEventListener('scroll', autoExpand, { passive: true });
+  detail.addEventListener('click', (e) => {
+    if (!e.target.closest('.gra-clips-more')) return;
+    e.stopPropagation();
+    expandLocal();
+    fillIfFits();
+  });
+  audio.addEventListener('play', () => setOn(true));
+  audio.addEventListener('pause', () => setOn(false));
+  audio.addEventListener('ended', () => setOn(false));
 }
 
 // renderPhrasesView 生词短语视图：每词一短语，点句即听（配音管线不变）
@@ -4746,6 +4882,20 @@ function openAiAskGrammar(p) {
   });
 }
 
+function openAiAskGrammarClip(p, c) {
+  if (!p || !c) return;
+  const zh = c.text_zh || c.text_en || '';
+  AI_CTX = { text: c.text_ja, ruby_tokens: [], translation: zh };
+  aiOpen(c.text_ja, {
+    hint: '可以问这句影视原声：语法、语气、使用场景、人物关系…',
+    placeholder: '关于这句原声想问什么？',
+    ctxHTML: `
+      <div class="txt" style="font-size:15px">${esc(c.text_ja)}</div>
+      ${zh ? `<div class="zh">${esc(zh)}</div>` : ''}
+      <div class="zh lib-meta">${esc(GRAM ? GRAM.title : '')} · ${esc(p.pattern)}</div>`,
+  });
+}
+
 async function aiOpen(histKey, { hint, placeholder, ctxHTML }) {
   $('ai-ctx').innerHTML = `
     <button class="ai-clear" id="ai-clear" title="清空聊天记录">清空记录</button>
@@ -5561,6 +5711,8 @@ const GRA_DRILLS = {
 function graPointHTML(p, open) {
   const ask = (p.section || 'grammar') === 'grammar'
     ? '<button class="ai-ask gra-ask" title="就这个语法点问 AI">问AI</button>' : '';
+  const clipBtn = p.clip_count > 0
+    ? '<button class="ai-ask gra-clip-btn" title="这个语法点的影视原声">原声</button>' : '';
   const drills = GRA_DRILLS[p.id];
   const drillHTML = drills ? `<div class="gra-drills">
       <div class="gra-drills-head">
@@ -5576,12 +5728,13 @@ function graPointHTML(p, open) {
         <span class="gra-seq">${p.seq}</span>
         <span class="gra-pattern">${esc(p.pattern)}</span>
         <span class="gra-chev">▾</span>
-      </button>${ask}
+      </button>${clipBtn}${ask}
     </div>
     <div class="gra-point-body"${open ? '' : ' hidden'}>
       ${p.formation ? `<p class="gra-formation"><b>接续</b>${esc(p.formation)}</p>` : ''}
       ${graRenderBody(p.body, p)}
       ${drillHTML}
+      <div class="gra-clips wclip-box" data-pid="${esc(p.id)}" hidden></div>
     </div>
   </div>`;
 }
@@ -5628,11 +5781,29 @@ function renderGraDetail() {
       body.hidden = !body.hidden;
       cardEl.classList.toggle('open', !body.hidden);
       head.setAttribute('aria-expanded', String(!body.hidden));
+      if (body.hidden) cardEl.querySelectorAll('.gra-clips audio').forEach(a => a.pause());
     };
     const ask = cardEl.querySelector('.gra-ask');
     if (ask) ask.onclick = (ev) => {
       ev.stopPropagation();
       openAiAskGrammar(points.find(x => x.id === cardEl.dataset.pid));
+    };
+    const clipBtn = cardEl.querySelector('.gra-clip-btn');
+    const clipBox = cardEl.querySelector('.gra-clips');
+    if (clipBtn && clipBox) clipBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      const p = points.find(x => x.id === cardEl.dataset.pid);
+      if (!p) return;
+      const show = clipBox.hidden;
+      if (show && body.hidden) {
+        body.hidden = false;
+        cardEl.classList.add('open');
+        head.setAttribute('aria-expanded', 'true');
+      }
+      clipBox.hidden = !show;
+      clipBtn.classList.toggle('on', show);
+      if (show) loadGraClips(p, clipBox);
+      else clipBox.querySelectorAll('audio').forEach(a => a.pause());
     };
   });
 
