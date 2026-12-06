@@ -1,0 +1,1 @@
+ALTER TABLE video_sentence ADD COLUMN IF NOT EXISTS analysis JSONB NOT NULL DEFAULT '{}'::jsonb;

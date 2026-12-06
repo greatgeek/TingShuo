@@ -46,6 +46,7 @@ type sentenceItem struct {
 	Words       json.RawMessage `json:"words"`
 	Grammar     json.RawMessage `json:"grammar"`
 	Phrases     json.RawMessage `json:"phrases"`
+	Analysis    json.RawMessage `json:"analysis"`
 }
 
 type wordItem struct {
@@ -135,7 +136,7 @@ func (h *Handler) Sentences(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := h.pool.Query(r.Context(), `
-		SELECT seq, start_ms, end_ms, text, ruby_tokens, translation, clip_path, flag, words, grammar, phrases
+		SELECT seq, start_ms, end_ms, text, ruby_tokens, translation, clip_path, flag, words, grammar, phrases, analysis
 		FROM video_sentence WHERE episode_id = $1 ORDER BY seq`, epID)
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
@@ -145,9 +146,9 @@ func (h *Handler) Sentences(w http.ResponseWriter, r *http.Request) {
 	items := []sentenceItem{}
 	for rows.Next() {
 		var it sentenceItem
-		var rubyRaw, wordsRaw, grammarRaw, phrasesRaw []byte
+		var rubyRaw, wordsRaw, grammarRaw, phrasesRaw, analysisRaw []byte
 		var clip string
-		if err := rows.Scan(&it.Seq, &it.StartMS, &it.EndMS, &it.Text, &rubyRaw, &it.Translation, &clip, &it.Flag, &wordsRaw, &grammarRaw, &phrasesRaw); err != nil {
+		if err := rows.Scan(&it.Seq, &it.StartMS, &it.EndMS, &it.Text, &rubyRaw, &it.Translation, &clip, &it.Flag, &wordsRaw, &grammarRaw, &phrasesRaw, &analysisRaw); err != nil {
 			httpx.Err(w, httpx.Internal(err.Error()))
 			return
 		}
@@ -155,6 +156,7 @@ func (h *Handler) Sentences(w http.ResponseWriter, r *http.Request) {
 		it.Words = json.RawMessage(wordsRaw)
 		it.Grammar = json.RawMessage(grammarRaw)
 		it.Phrases = json.RawMessage(phrasesRaw)
+		it.Analysis = json.RawMessage(analysisRaw)
 		it.ClipURL = "/media/" + clip
 		items = append(items, it)
 	}

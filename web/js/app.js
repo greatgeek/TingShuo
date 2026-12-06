@@ -10883,8 +10883,19 @@ function vbookOpenSentenceAnalysis() {
   vbookHintOff();
   const words = (s.words || []).slice().sort((a, b) => (a.in_notebook ? 1 : 0) - (b.in_notebook ? 1 : 0));
   const grams = s.grammar || [];
+  const ai = s.analysis && Array.isArray(s.analysis.chunks) && s.analysis.chunks.length ? s.analysis : null;
   const jp = rubyHTML(s.ruby_tokens) || esc(s.text);
   let html = `<div class="vbsa-sent"><div class="vbsa-sent-main"><div class="vbsa-sent-jp">${jp}</div><div class="vbsa-sent-zh">${esc(s.translation || '')}</div></div><button class="vbsa-sent-play" type="button" title="播放本句" aria-label="播放本句">${SVG_SPEAK}</button></div>`;
+  if (ai) {
+    html += '<div class="vbsa-sec">AI 整句解析</div>';
+    html += '<div class="vbsa-ai">';
+    html += `<div class="vbsa-ai-chunks">${ai.chunks.map(c => `<div class="vbsa-ai-chunk"><span class="vbsa-ai-cj">${esc(c.jp)}</span><span class="vbsa-ai-cr">${esc(c.role || '')}</span><div class="vbsa-ai-cz">${esc(c.zh || '')}</div></div>`).join('')}</div>`;
+    if (ai.structure) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">骨架</span><div>${esc(ai.structure)}</div></div>`;
+    if (ai.grammar) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">语法</span><div>${esc(ai.grammar)}</div></div>`;
+    if (ai.literal) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">直译</span><div>${esc(ai.literal)}</div></div>`;
+    if (Array.isArray(ai.tips) && ai.tips.length) html += `<div class="vbsa-ai-tips"><span class="vbsa-ai-k">提示</span><ul>${ai.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`;
+    html += '</div>';
+  }
   html += `<div class="vbsa-sec">本句生词${words.length ? ' · ' + words.length : ''}</div>`;
   if (words.length) {
     html += words.map((w, wi) => {
