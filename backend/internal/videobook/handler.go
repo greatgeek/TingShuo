@@ -179,6 +179,7 @@ func (h *Handler) Sentences(w http.ResponseWriter, r *http.Request) {
 				Surface    string          `json:"surface,omitempty"`
 				Meaning    string          `json:"meaning"`
 				Phrases    json.RawMessage `json:"phrases,omitempty"`
+				Forms      json.RawMessage `json:"forms,omitempty"`
 				InNotebook bool            `json:"in_notebook,omitempty"`
 			}
 			for i := range items {

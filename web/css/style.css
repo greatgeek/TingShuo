@@ -3403,6 +3403,14 @@ body.vbfeed-on { overflow: hidden; }
 }
 .vbsa-grab:active { cursor: grabbing; }
 .vbsa-head { flex: none; display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.vbsa-tabs { flex: none; display: flex; gap: 6px; padding: 0 0 8px; }
+.vbsa-tab {
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink2);
+  border-radius: 999px; padding: 4px 10px;
+  font-size: 11px; font-family: inherit; cursor: pointer;
+}
+.vbsa-tab.on { background: var(--accent); border-color: var(--accent); color: #FFF9F2; }
+.vbsa-tabs[hidden] { display: none; }
 .vbsa-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .vbsa-title { font-size: 15px; font-weight: 700; }
 .vbsa-close {
@@ -3468,6 +3476,13 @@ body.vbfeed-on { overflow: hidden; }
 .vbsa-glv { font-size: 10px; font-weight: 600; color: var(--ink2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
 .vbsa-gc { font-size: 11.5px; color: var(--ink2); margin-top: 3px; }
 .vbsa-ge { font-size: 12.5px; color: var(--ink2); line-height: 1.7; margin-top: 3px; }
+.vbsa-guse {
+  margin-top: 6px; padding: 6px 8px;
+  background: var(--paper); border-left: 2px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  font-size: 12px; color: var(--ink2); line-height: 1.6;
+}
+.vbsa-guse b { color: var(--accent); font-weight: 600; margin-right: 5px; }
 .vbsa-sent {
   display: flex; align-items: flex-start; gap: 10px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
@@ -3514,13 +3529,21 @@ body.vbfeed-on { overflow: hidden; }
   font-size: 10px; letter-spacing: .08em; color: var(--ink3);
   margin: 0 0 2px 2px;
 }
+.vbsa-wforms { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 4px; }
+.vbsa-wforms span {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  padding: 2px 6px; background: var(--paper); border: 1px solid var(--line);
+  border-radius: 6px; font-size: 11.5px; color: var(--ink);
+}
+.vbsa-wforms b { font-size: 9.5px; font-weight: 600; color: var(--ink3); }
 .vbsa-phrase {
   display: flex; align-items: center; gap: 10px;
   padding: 7px 9px; margin: 5px 0 0;
   background: var(--surface-2); border-radius: 10px;
 }
 .vbsa-ph-main { flex: 1; min-width: 0; }
-.vbsa-ph-jp { font-size: 14px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
+.vbsa-ph-jp { font-size: 14px; font-weight: 600; line-height: 1.9; overflow-wrap: anywhere; }
+.vbsa-ph-jp ruby rt { font-size: 10px; font-weight: 500; }
 .vbsa-ph-zh { font-size: 11.5px; color: var(--ink2); line-height: 1.5; margin-top: 1px; }
 .vbsa-pspk, .vbsa-gex-spk {
   flex: none; width: 28px; height: 28px; border-radius: 50%;

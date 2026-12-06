@@ -10887,7 +10887,7 @@ function vbookOpenSentenceAnalysis() {
   const jp = rubyHTML(s.ruby_tokens) || esc(s.text);
   let html = `<div class="vbsa-sent"><div class="vbsa-sent-main"><div class="vbsa-sent-jp">${jp}</div><div class="vbsa-sent-zh">${esc(s.translation || '')}</div></div><button class="vbsa-sent-play" type="button" title="播放本句" aria-label="播放本句">${SVG_SPEAK}</button></div>`;
   if (ai) {
-    html += '<div class="vbsa-sec">AI 整句解析</div>';
+    html += '<div class="vbsa-sec" id="vbsa-sec-ai">AI 整句解析</div>';
     html += '<div class="vbsa-ai">';
     html += `<div class="vbsa-ai-chunks">${ai.chunks.map((c, ci) => `<div class="vbsa-ai-chunk"><span class="vbsa-ai-cj">${esc(c.jp)}</span><span class="vbsa-ai-cr">${esc(c.role || '')}</span><button class="vbsa-ai-cspk" type="button" data-ci="${ci}" title="播放这个成份" aria-label="播放这个成份">${SVG_SPEAK}</button><div class="vbsa-ai-cz">${esc(c.zh || '')}</div></div>`).join('')}</div>`;
     if (ai.structure) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">骨架</span><div>${esc(ai.structure)}</div></div>`;
@@ -10896,24 +10896,28 @@ function vbookOpenSentenceAnalysis() {
     if (Array.isArray(ai.tips) && ai.tips.length) html += `<div class="vbsa-ai-tips"><span class="vbsa-ai-k">提示</span><ul>${ai.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`;
     html += '</div>';
   }
-  html += `<div class="vbsa-sec">本句生词${words.length ? ' · ' + words.length : ''}</div>`;
+  html += `<div class="vbsa-sec" id="vbsa-sec-words">本句生词${words.length ? ' · ' + words.length : ''}</div>`;
   if (words.length) {
     html += words.map((w, wi) => {
       const rd = vbookIsKata(w.word) ? '' : (w.reading || '');
       const varNote = w.surface && w.surface !== w.word ? `<span class="vbsa-var">句中：${esc(w.surface)}</span>` : '';
       const matched = (w.phrases || []).map((p, pi) => ({ p, pi }));
-      const chev = matched.length ? `<button class="vbsa-wexpand" type="button" title="展开搭配" aria-label="展开搭配" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>` : '';
-      const phHTML = matched.length ? `<div class="vbsa-wphrases" hidden><div class="vbsa-wph-title">常用搭配</div>${matched.map(({ p, pi }) => `<div class="vbsa-phrase"><div class="vbsa-ph-main"><div class="vbsa-ph-jp">${esc(p.jp)}</div><div class="vbsa-ph-zh">${esc(p.zh || '')}</div></div><button class="vbsa-pspk" type="button" data-wi="${wi}" data-pi="${pi}" title="播放短语" aria-label="播放短语">${SVG_SPEAK}</button></div>`).join('')}</div>` : '';
-      return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}${matched.length ? ' expandable' : ''}" data-wi="${wi}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<div class="vbsa-wacts">${chev}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${varNote}</div>${phHTML}</div>`;
+      const forms = w.forms && w.forms.te ? w.forms : null;
+      const formHTML = forms ? `<div class="vbsa-wforms"><span><b>辞书</b>${esc(w.word)}</span><span><b>本句</b>${esc(w.surface || w.word)}</span><span><b>て形</b>${esc(forms.te)}</span><span><b>た形</b>${esc(forms.ta)}</span><span><b>ない形</b>${esc(forms.nai)}</span></div>` : '';
+      const canExpand = matched.length || !!forms;
+      const chev = canExpand ? `<button class="vbsa-wexpand" type="button" title="展开搭配与变形" aria-label="展开搭配与变形" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>` : '';
+      const phrasesHTML = matched.length ? `<div class="vbsa-wph-title">常用搭配</div>${matched.map(({ p, pi }) => `<div class="vbsa-phrase"><div class="vbsa-ph-main"><div class="vbsa-ph-jp">${rubyHTML(p.ruby_tokens, 'plain') || esc(p.jp)}</div><div class="vbsa-ph-zh">${esc(p.zh || '')}</div></div><button class="vbsa-pspk" type="button" data-wi="${wi}" data-pi="${pi}" title="播放短语" aria-label="播放短语">${SVG_SPEAK}</button></div>`).join('')}` : '';
+      const phHTML = canExpand ? `<div class="vbsa-wphrases" hidden>${formHTML}${phrasesHTML}</div>` : '';
+      return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}${canExpand ? ' expandable' : ''}" data-wi="${wi}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<div class="vbsa-wacts">${chev}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${varNote}</div>${phHTML}</div>`;
     }).join('');
   } else {
     html += '<p class="hint">本句没有需要单独记的生词。</p>';
   }
-  html += `<div class="vbsa-sec">本句语法${grams.length ? ' · ' + grams.length : ''}</div>`;
+  html += `<div class="vbsa-sec" id="vbsa-sec-grammar">本句语法${grams.length ? ' · ' + grams.length : ''}</div>`;
   if (grams.length) {
     html += grams.map((g, gi) => {
       const ex = g.example ? `<div class="vbsa-gex"><span class="vbsa-gex-tag">例</span><div class="vbsa-gex-main"><div class="vbsa-gex-jp">${esc(g.example)}</div><div class="vbsa-gex-zh">${esc(g.example_zh || '')}</div></div><button class="vbsa-gex-spk" type="button" data-i="${gi}" title="播放例句" aria-label="播放例句">${SVG_SPEAK}</button></div>` : '';
-      return `<div class="vbsa-g"><div class="vbsa-gp">${esc(g.pattern)}${g.level ? `<span class="vbsa-glv">${esc(g.level)}</span>` : ''}</div>${g.connect ? `<div class="vbsa-gc">接续：${esc(g.connect)}</div>` : ''}<div class="vbsa-ge">${esc(g.explanation)}</div>${ex}</div>`;
+      return `<div class="vbsa-g"><div class="vbsa-gp">${esc(g.pattern)}${g.level ? `<span class="vbsa-glv">${esc(g.level)}</span>` : ''}</div>${g.connect ? `<div class="vbsa-gc">接续：${esc(g.connect)}</div>` : ''}<div class="vbsa-ge">${esc(g.explanation)}</div>${g.in_sentence ? `<div class="vbsa-guse"><b>本句中</b>${esc(g.in_sentence)}</div>` : ''}${ex}</div>`;
     }).join('');
   } else {
     html += '<p class="hint">本句没有需要标注的语法点，直接跟读语感即可。</p>';
@@ -10980,6 +10984,25 @@ function vbookOpenSentenceAnalysis() {
       if (c) dictSpeak(c.jp, '', el);
     };
   });
+  const tabsBar = $('vbsa-tabs');
+  const vbsaBody = $('vbsa-body');
+  vbsaBody.scrollTop = 0;
+  if (tabsBar) {
+    let activeSet = false;
+    tabsBar.querySelectorAll('.vbsa-tab').forEach(btn => {
+      const sec = document.getElementById('vbsa-sec-' + btn.dataset.tab);
+      btn.hidden = !sec;
+      btn.classList.remove('on');
+      if (!sec) return;
+      if (!activeSet) { btn.classList.add('on'); activeSet = true; }
+      btn.onclick = () => {
+        const delta = sec.getBoundingClientRect().top - vbsaBody.getBoundingClientRect().top;
+        vbsaBody.scrollTo({ top: vbsaBody.scrollTop + delta - 6, behavior: 'smooth' });
+        tabsBar.querySelectorAll('.vbsa-tab').forEach(x => x.classList.toggle('on', x === btn));
+      };
+    });
+    tabsBar.hidden = !activeSet;
+  }
   $('vbsa').hidden = false;
 }
 
