@@ -10882,7 +10882,6 @@ function vbookOpenSentenceAnalysis() {
   $('vbsa-title').textContent = '第 ' + s.seq + ' 句 · 本句生词与语法';
   vbookHintOff();
   const words = (s.words || []).slice().sort((a, b) => (a.in_notebook ? 1 : 0) - (b.in_notebook ? 1 : 0));
-  const phrases = s.phrases || [];
   const grams = s.grammar || [];
   const jp = rubyHTML(s.ruby_tokens) || esc(s.text);
   let html = `<div class="vbsa-sent"><div class="vbsa-sent-main"><div class="vbsa-sent-jp">${jp}</div><div class="vbsa-sent-zh">${esc(s.translation || '')}</div></div><button class="vbsa-sent-play" type="button" title="播放本句" aria-label="播放本句">${SVG_SPEAK}</button></div>`;
@@ -10891,9 +10890,9 @@ function vbookOpenSentenceAnalysis() {
     html += words.map((w, wi) => {
       const rd = vbookIsKata(w.word) ? '' : (w.reading || '');
       const varNote = w.surface && w.surface !== w.word ? `<span class="vbsa-var">句中：${esc(w.surface)}</span>` : '';
-      const matched = phrases.map((p, pi) => ({ p, pi })).filter(({ p }) => p.word === w.word || String(p.jp || '').includes(w.word));
+      const matched = (w.phrases || []).map((p, pi) => ({ p, pi }));
       const chev = matched.length ? `<button class="vbsa-wexpand" type="button" title="展开搭配" aria-label="展开搭配" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>` : '';
-      const phHTML = matched.length ? `<div class="vbsa-wphrases" hidden><div class="vbsa-wph-title">常用搭配</div>${matched.map(({ p, pi }) => `<div class="vbsa-phrase"><div class="vbsa-ph-main"><div class="vbsa-ph-jp">${esc(p.jp)}</div><div class="vbsa-ph-zh">${esc(p.zh || '')}</div></div><button class="vbsa-pspk" type="button" data-ph="${pi}" title="播放短语" aria-label="播放短语">${SVG_SPEAK}</button></div>`).join('')}</div>` : '';
+      const phHTML = matched.length ? `<div class="vbsa-wphrases" hidden><div class="vbsa-wph-title">常用搭配</div>${matched.map(({ p, pi }) => `<div class="vbsa-phrase"><div class="vbsa-ph-main"><div class="vbsa-ph-jp">${esc(p.jp)}</div><div class="vbsa-ph-zh">${esc(p.zh || '')}</div></div><button class="vbsa-pspk" type="button" data-wi="${wi}" data-pi="${pi}" title="播放短语" aria-label="播放短语">${SVG_SPEAK}</button></div>`).join('')}</div>` : '';
       return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}${matched.length ? ' expandable' : ''}" data-wi="${wi}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<div class="vbsa-wacts">${chev}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${varNote}</div>${phHTML}</div>`;
     }).join('');
   } else {
@@ -10946,7 +10945,8 @@ function vbookOpenSentenceAnalysis() {
       e.stopPropagation();
       VBOOK.pausedBySheet = false;
       if (v && !v.paused) { try { v.pause(); } catch (e2) {} }
-      const p = phrases[Number(el.dataset.ph)];
+      const w = words[Number(el.dataset.wi)];
+      const p = w && w.phrases && w.phrases[Number(el.dataset.pi)];
       if (p) dictSpeak(p.jp, '', el);
     };
   });

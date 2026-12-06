@@ -171,12 +171,13 @@ func (h *Handler) Sentences(w http.ResponseWriter, r *http.Request) {
 			}
 			rows2.Close()
 			type sWord struct {
-				Word       string `json:"word"`
-				Reading    string `json:"reading"`
-				POS        string `json:"pos"`
-				Surface    string `json:"surface,omitempty"`
-				Meaning    string `json:"meaning"`
-				InNotebook bool   `json:"in_notebook,omitempty"`
+				Word       string          `json:"word"`
+				Reading    string          `json:"reading"`
+				POS        string          `json:"pos"`
+				Surface    string          `json:"surface,omitempty"`
+				Meaning    string          `json:"meaning"`
+				Phrases    json.RawMessage `json:"phrases,omitempty"`
+				InNotebook bool            `json:"in_notebook,omitempty"`
 			}
 			for i := range items {
 				if len(items[i].Words) == 0 || string(items[i].Words) == "null" {
