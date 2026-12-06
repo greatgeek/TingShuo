@@ -1,0 +1,1 @@
+ALTER TABLE video_sentence ADD COLUMN IF NOT EXISTS phrases JSONB NOT NULL DEFAULT '[]';

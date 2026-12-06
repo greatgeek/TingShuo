@@ -10577,6 +10577,63 @@ $('wsd').addEventListener('click', e => e.stopPropagation());
     reset();
   });
 })();
+
+// 本句生词与语法浮层：顶部把手下拉收起（与查词浮层一致）
+(function initVbsaGrab() {
+  const box = $('vbsa');
+  if (!box) return;
+  const sheet = box.querySelector('.vbsa-sheet');
+  const mask = $('vbsa-mask');
+  const grab = $('vbsa-grab');
+  if (!sheet || !mask || !grab) return;
+  let pid = null, startY = 0, dy = 0, lastY = 0, lastT = 0, vel = 0;
+  const reset = () => {
+    sheet.style.transition = '';
+    sheet.style.transform = '';
+    mask.style.transition = '';
+    mask.style.opacity = '';
+  };
+  grab.addEventListener('pointerdown', e => {
+    if (box.hidden || pid !== null) return;
+    pid = e.pointerId;
+    startY = lastY = e.clientY;
+    lastT = performance.now();
+    vel = 0; dy = 0;
+    sheet.style.transition = 'none';
+    mask.style.transition = 'none';
+    try { grab.setPointerCapture(pid); } catch (err) {}
+  });
+  grab.addEventListener('pointermove', e => {
+    if (pid !== e.pointerId) return;
+    dy = Math.max(0, e.clientY - startY);
+    sheet.style.transform = 'translateY(' + dy + 'px)';
+    mask.style.opacity = String(Math.max(0, 1 - dy / 420));
+    const now = performance.now();
+    if (now - lastT > 16) {
+      vel = (e.clientY - lastY) / (now - lastT);
+      lastY = e.clientY; lastT = now;
+    }
+  });
+  const finish = e => {
+    if (pid !== e.pointerId) return;
+    pid = null;
+    if (dy > 110 || (dy > 36 && vel > .55)) {
+      sheet.style.transition = 'transform .22s cubic-bezier(.2, .7, .25, 1)';
+      sheet.style.transform = 'translateY(102%)';
+      mask.style.transition = 'opacity .22s ease';
+      mask.style.opacity = '0';
+      setTimeout(() => { reset(); vbookHideSentenceAnalysis(false); }, 220);
+    } else {
+      reset();
+    }
+  };
+  grab.addEventListener('pointerup', finish);
+  grab.addEventListener('pointercancel', e => {
+    if (pid !== e.pointerId) return;
+    pid = null;
+    reset();
+  });
+})();
 $('wsfeed-more').onclick = wsfMore;
 // 手机地址栏收/展等视口高度变化：等落定后把「同一张卡」复位，滑动手势中不打扰
 let wsfVPTimer = 0;
@@ -10800,9 +10857,24 @@ function vbookHideFeed() {
   if (VBOOK.obs) { VBOOK.obs.disconnect(); VBOOK.obs = null; }
 }
 
+function vbookToggleWordPhrases(row) {
+  if (!row) return;
+  const panel = row.querySelector('.vbsa-wphrases');
+  if (!panel) return;
+  const open = panel.hidden;
+  panel.hidden = !open;
+  row.classList.toggle('open', open);
+  const btn = row.querySelector('.vbsa-wexpand');
+  if (btn) btn.setAttribute('aria-expanded', String(open));
+}
+
 function vbookOpenSentenceAnalysis() {
   const s = VBOOK.items[VBOOK.cur];
   if (!s) return;
+  const sheetEl = $('vbsa').querySelector('.vbsa-sheet');
+  if (sheetEl) { sheetEl.style.transition = ''; sheetEl.style.transform = ''; }
+  const maskEl = $('vbsa-mask');
+  if (maskEl) { maskEl.style.transition = ''; maskEl.style.opacity = ''; }
   const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + VBOOK.cur + '"]');
   const v = card && card.querySelector('video');
   VBOOK.pausedBySheet = !!(v && !v.paused);
@@ -10810,22 +10882,29 @@ function vbookOpenSentenceAnalysis() {
   $('vbsa-title').textContent = '第 ' + s.seq + ' 句 · 本句生词与语法';
   vbookHintOff();
   const words = (s.words || []).slice().sort((a, b) => (a.in_notebook ? 1 : 0) - (b.in_notebook ? 1 : 0));
+  const phrases = s.phrases || [];
   const grams = s.grammar || [];
   const jp = rubyHTML(s.ruby_tokens) || esc(s.text);
   let html = `<div class="vbsa-sent"><div class="vbsa-sent-main"><div class="vbsa-sent-jp">${jp}</div><div class="vbsa-sent-zh">${esc(s.translation || '')}</div></div><button class="vbsa-sent-play" type="button" title="播放本句" aria-label="播放本句">${SVG_SPEAK}</button></div>`;
   html += `<div class="vbsa-sec">本句生词${words.length ? ' · ' + words.length : ''}</div>`;
   if (words.length) {
-    html += words.map(w => {
+    html += words.map((w, wi) => {
       const rd = vbookIsKata(w.word) ? '' : (w.reading || '');
       const varNote = w.surface && w.surface !== w.word ? `<span class="vbsa-var">句中：${esc(w.surface)}</span>` : '';
-      return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${varNote}</div></div>`;
+      const matched = phrases.map((p, pi) => ({ p, pi })).filter(({ p }) => p.word === w.word || String(p.jp || '').includes(w.word));
+      const chev = matched.length ? `<button class="vbsa-wexpand" type="button" title="展开搭配" aria-label="展开搭配" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>` : '';
+      const phHTML = matched.length ? `<div class="vbsa-wphrases" hidden><div class="vbsa-wph-title">常用搭配</div>${matched.map(({ p, pi }) => `<div class="vbsa-phrase"><div class="vbsa-ph-main"><div class="vbsa-ph-jp">${esc(p.jp)}</div><div class="vbsa-ph-zh">${esc(p.zh || '')}</div></div><button class="vbsa-pspk" type="button" data-ph="${pi}" title="播放短语" aria-label="播放短语">${SVG_SPEAK}</button></div>`).join('')}</div>` : '';
+      return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}${matched.length ? ' expandable' : ''}" data-wi="${wi}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<div class="vbsa-wacts">${chev}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${varNote}</div>${phHTML}</div>`;
     }).join('');
   } else {
     html += '<p class="hint">本句没有需要单独记的生词。</p>';
   }
   html += `<div class="vbsa-sec">本句语法${grams.length ? ' · ' + grams.length : ''}</div>`;
   if (grams.length) {
-    html += grams.map(g => `<div class="vbsa-g"><div class="vbsa-gp">${esc(g.pattern)}${g.level ? `<span class="vbsa-glv">${esc(g.level)}</span>` : ''}</div>${g.connect ? `<div class="vbsa-gc">接续：${esc(g.connect)}</div>` : ''}<div class="vbsa-ge">${esc(g.explanation)}</div></div>`).join('');
+    html += grams.map((g, gi) => {
+      const ex = g.example ? `<div class="vbsa-gex"><span class="vbsa-gex-tag">例</span><div class="vbsa-gex-main"><div class="vbsa-gex-jp">${esc(g.example)}</div><div class="vbsa-gex-zh">${esc(g.example_zh || '')}</div></div><button class="vbsa-gex-spk" type="button" data-i="${gi}" title="播放例句" aria-label="播放例句">${SVG_SPEAK}</button></div>` : '';
+      return `<div class="vbsa-g"><div class="vbsa-gp">${esc(g.pattern)}${g.level ? `<span class="vbsa-glv">${esc(g.level)}</span>` : ''}</div>${g.connect ? `<div class="vbsa-gc">接续：${esc(g.connect)}</div>` : ''}<div class="vbsa-ge">${esc(g.explanation)}</div>${ex}</div>`;
+    }).join('');
   } else {
     html += '<p class="hint">本句没有需要标注的语法点，直接跟读语感即可。</p>';
   }
@@ -10853,11 +10932,42 @@ function vbookOpenSentenceAnalysis() {
       if (w) dictSpeak(w.word, vbookIsKata(w.word) ? '' : (w.reading || ''), el);
     };
   });
+  $('vbsa-body').querySelectorAll('.vbsa-wrow.expandable').forEach(row => {
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.vbsa-w, .vbsa-spk, .vbsa-wexpand, .vbsa-pspk, .vbsa-wphrases')) return;
+      vbookToggleWordPhrases(row);
+    });
+  });
+  $('vbsa-body').querySelectorAll('.vbsa-wexpand').forEach(btn => {
+    btn.onclick = (e) => { e.stopPropagation(); vbookToggleWordPhrases(btn.closest('.vbsa-wrow')); };
+  });
+  $('vbsa-body').querySelectorAll('.vbsa-pspk').forEach(el => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      VBOOK.pausedBySheet = false;
+      if (v && !v.paused) { try { v.pause(); } catch (e2) {} }
+      const p = phrases[Number(el.dataset.ph)];
+      if (p) dictSpeak(p.jp, '', el);
+    };
+  });
+  $('vbsa-body').querySelectorAll('.vbsa-gex-spk').forEach(el => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      VBOOK.pausedBySheet = false;
+      if (v && !v.paused) { try { v.pause(); } catch (e2) {} }
+      const g = grams[Number(el.dataset.i)];
+      if (g && g.example) dictSpeak(g.example, '', el);
+    };
+  });
   $('vbsa').hidden = false;
 }
 
 function vbookHideSentenceAnalysis(silent) {
   if (!$('vbsa') || $('vbsa').hidden) return;
+  const sheet = $('vbsa').querySelector('.vbsa-sheet');
+  if (sheet) { sheet.style.transition = ''; sheet.style.transform = ''; }
+  const mask = $('vbsa-mask');
+  if (mask) { mask.style.transition = ''; mask.style.opacity = ''; }
   $('vbsa').hidden = true;
   const resume = !silent && VBOOK.pausedBySheet;
   VBOOK.pausedBySheet = false;
