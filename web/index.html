@@ -778,8 +778,15 @@
     <button class="vbfeed-icon" id="vbfeed-sound" type="button" aria-label="声音">🔊</button>
   </div>
   <div class="vbfeed-acts">
-    <button class="vbfeed-act" id="vbfeed-words" type="button">生词</button>
-    <button class="vbfeed-act" id="vbfeed-grammar" type="button">语法</button>
+    <button class="vbfeed-act" id="vbfeed-ana" type="button">本句生词与语法</button>
+  </div>
+</div>
+<!-- 影视本：本句生词与语法浮层 -->
+<div class="vbsa" id="vbsa" hidden>
+  <div class="vbsa-mask" id="vbsa-mask"></div>
+  <div class="vbsa-sheet" role="dialog" aria-modal="true" aria-label="本句生词与语法">
+    <div class="vbsa-head"><span class="vbsa-title" id="vbsa-title">本句生词与语法</span><button class="vbsa-close" id="vbsa-close" type="button" aria-label="关闭">✕</button></div>
+    <div class="vbsa-body" id="vbsa-body"></div>
   </div>
 </div>
 <!-- 点词查词浮层：全局共用（刷视频字幕 / 生词本例句 / 语法本例句 / 课文本句子 / 影视本台词） -->

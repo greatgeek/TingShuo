@@ -1,0 +1,4 @@
+BEGIN;
+ALTER TABLE video_sentence DROP COLUMN IF EXISTS words;
+ALTER TABLE video_sentence DROP COLUMN IF EXISTS grammar;
+COMMIT;

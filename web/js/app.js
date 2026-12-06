@@ -10247,7 +10247,7 @@ document.addEventListener('click', e => {
   const host = seg.closest('.nb-sent .txt, .nb-phrase .txt') ? 'nb'
     : seg.closest('.usage-sent .txt') ? 'usage'
       : seg.closest('.dict-ex-jp') ? 'wsd'
-        : seg.closest('.vb-jp') ? 'vb'
+        : seg.closest('.vb-jp, .vbsa-sent-jp') ? 'vb'
           : seg.closest('.gra-ex-text') ? 'gra'
             : seg.closest('#rec-lines, #rec-focus') ? 'rec'
               : '';
@@ -10262,7 +10262,7 @@ document.addEventListener('click', e => {
     try { wsStopAudio(); } catch (err) {}
     const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + (typeof VBOOK !== 'undefined' ? VBOOK.cur : -1) + '"]');
     const v = card && card.querySelector('video');
-    if (v) { try { v.pause(); } catch (err) {} }
+    if (v) { if (!v.paused) VBOOK.pausedByWsd = true; try { v.pause(); } catch (err) {} }
   }
   stopPlay();
   dictLookupWord(seg.dataset.s, q);
@@ -10679,6 +10679,7 @@ async function vbookLoad() {
 function vbookCardHTML(s, i) {
   return `<section class="vbcard" data-i="${i}" data-seq="${s.seq}">
     <div class="vb-video"><video src="${escAttr(s.clip_url)}" loop playsinline preload="none" muted></video>
+      <div class="vb-playicon" hidden>▶</div>
       <div class="vb-meta">${s.flag ? `<span class="vb-flag">${esc(s.flag)}</span>` : ''}<span class="vb-time">${vbookFmt(s.start_ms)} – ${vbookFmt(s.end_ms)}</span></div>
     </div>
     <div class="vb-text">
@@ -10704,15 +10705,27 @@ async function vbookOpenFeed(epId, seq) {
     $('vbfeed-count').textContent = '1 / ' + VBOOK.items.length;
     $('vbfeed-sound').textContent = '🔊';
     $('vbfeed').hidden = false;
+    if ($('vbsa') && !$('vbsa').hidden) vbookHideSentenceAnalysis(true);
     document.body.classList.add('vbfeed-on');
     sc.scrollTop = 0;
     sc.onclick = (e) => {
       const b = e.target.closest('.vb-ask');
-      if (!b) return;
-      const card = b.closest('.vbcard');
-      const i = parseInt(card.dataset.i, 10);
-      if (VBOOK.items[i]) vbookAsk(VBOOK.items[i]);
+      if (b) {
+        const card = b.closest('.vbcard');
+        const i = parseInt(card.dataset.i, 10);
+        if (VBOOK.items[i]) vbookAsk(VBOOK.items[i]);
+        return;
+      }
+      const vid = e.target.closest('.vb-video');
+      if (vid) {
+        const card = vid.closest('.vbcard');
+        if (card && parseInt(card.dataset.i, 10) === VBOOK.cur) vbookTogglePlay();
+      }
     };
+    sc.querySelectorAll('video').forEach(v => {
+      v.addEventListener('play', () => { const c = v.closest('.vbcard'); const ic = c && c.querySelector('.vb-playicon'); if (ic) ic.hidden = true; });
+      v.addEventListener('pause', () => { const c = v.closest('.vbcard'); const ic = c && c.querySelector('.vb-playicon'); if (ic) ic.hidden = false; });
+    });
     if (VBOOK.obs) VBOOK.obs.disconnect();
     VBOOK.obs = new IntersectionObserver((es) => {
       if ($('vbfeed').hidden) return;
@@ -10739,6 +10752,7 @@ async function vbookOpenFeed(epId, seq) {
 function vbookActivate(i) {
   if (i < 0 || i >= VBOOK.items.length) return;
   VBOOK.cur = i;
+  VBOOK.pausedByWsd = false;
   const sc = $('vbfeed-scroll');
   sc.querySelectorAll('.vbcard').forEach((c, j) => {
     const v = c.querySelector('video');
@@ -10758,11 +10772,90 @@ function vbookActivate(i) {
 }
 
 function vbookHideFeed() {
+  VBOOK.pausedByWsd = false;
+  if ($('vbsa') && !$('vbsa').hidden) vbookHideSentenceAnalysis(true);
   const sc = $('vbfeed-scroll');
   if (sc) sc.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
   $('vbfeed').hidden = true;
   document.body.classList.remove('vbfeed-on');
   if (VBOOK.obs) { VBOOK.obs.disconnect(); VBOOK.obs = null; }
+}
+
+function vbookOpenSentenceAnalysis() {
+  const s = VBOOK.items[VBOOK.cur];
+  if (!s) return;
+  const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + VBOOK.cur + '"]');
+  const v = card && card.querySelector('video');
+  VBOOK.pausedBySheet = !!(v && !v.paused);
+  if (v && !v.paused) { try { v.pause(); } catch (e) {} }
+  $('vbsa-title').textContent = '第 ' + s.seq + ' 句 · 本句生词与语法';
+  const words = s.words || [];
+  const grams = s.grammar || [];
+  const jp = rubyHTML(s.ruby_tokens) || esc(s.text);
+  let html = `<div class="vbsa-sent"><div class="vbsa-sent-main"><div class="vbsa-sent-jp">${jp}</div><div class="vbsa-sent-zh">${esc(s.translation || '')}</div></div><button class="vbsa-sent-play" type="button" title="播放本句" aria-label="播放本句">${SVG_SPEAK}</button></div>`;
+  html += '<div class="vbsa-sec">本句生词</div>';
+  if (words.length) {
+    html += words.map(w => { const rd = vbookIsKata(w.word) ? '' : (w.reading || ''); return `<div class="vbsa-wrow"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span><span class="vbsa-mean">${esc(w.meaning || '')}</span><button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div>`; }).join('');
+  } else {
+    html += '<p class="hint">本句没有需要单独记的生词。</p>';
+  }
+  html += '<div class="vbsa-sec">本句语法</div>';
+  if (grams.length) {
+    html += grams.map(g => `<div class="vbsa-g"><div class="vbsa-gp">${esc(g.pattern)}</div><div class="vbsa-ge">${esc(g.explanation)}</div></div>`).join('');
+  } else {
+    html += '<p class="hint">本句没有标注语法点，重点放在词汇和语感。</p>';
+  }
+  $('vbsa-body').innerHTML = html;
+  $('vbsa-body').querySelectorAll('.vbsa-w').forEach(el => el.onclick = () => dictLookupWord(el.dataset.w, el.dataset.w));
+  const splay = $('vbsa-body').querySelector('.vbsa-sent-play');
+  if (splay) splay.onclick = () => {
+    VBOOK.pausedBySheet = false;
+    if (!v) return;
+    if (v.paused) {
+      try { wsStopAudio(); } catch (e) {}
+      v.currentTime = 0;
+      v.muted = VBOOK.muted;
+      v.play().catch(() => {});
+    } else {
+      v.pause();
+    }
+  };
+  $('vbsa-body').querySelectorAll('.vbsa-spk').forEach((el, i) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      VBOOK.pausedBySheet = false;
+      if (v && !v.paused) { try { v.pause(); } catch (e2) {} }
+      const w = words[i];
+      if (w) dictSpeak(w.word, vbookIsKata(w.word) ? '' : (w.reading || ''), el);
+    };
+  });
+  $('vbsa').hidden = false;
+}
+
+function vbookHideSentenceAnalysis(silent) {
+  if (!$('vbsa') || $('vbsa').hidden) return;
+  $('vbsa').hidden = true;
+  const resume = !silent && VBOOK.pausedBySheet;
+  VBOOK.pausedBySheet = false;
+  if (!resume || $('vbfeed').hidden) return;
+  const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + VBOOK.cur + '"]');
+  const v = card && card.querySelector('video');
+  if (v && v.paused) { v.muted = VBOOK.muted; v.play().catch(() => {}); }
+}
+
+function vbookTogglePlay() {
+  const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + VBOOK.cur + '"]');
+  const v = card && card.querySelector('video');
+  if (!v) return;
+  if (v.paused) {
+    v.muted = VBOOK.muted;
+    v.play().catch(() => {
+      VBOOK.muted = true; v.muted = true; $('vbfeed-sound').textContent = '🔇';
+      v.play().catch(() => {});
+    });
+  } else {
+    v.pause();
+  }
 }
 
 function vbookAsk(s) {
@@ -10861,8 +10954,9 @@ $('vbfeed-sound').onclick = () => {
   const v = card && card.querySelector('video');
   if (v) { v.muted = VBOOK.muted; if (!VBOOK.muted) v.play().catch(() => {}); }
 };
-$('vbfeed-words').onclick = () => vbookOpenAnalysis('words');
-$('vbfeed-grammar').onclick = () => vbookOpenAnalysis('grammar');
+$('vbfeed-ana').onclick = vbookOpenSentenceAnalysis;
+$('vbsa-close').onclick = () => vbookHideSentenceAnalysis(false);
+$('vbsa-mask').onclick = () => vbookHideSentenceAnalysis(false);
 $('vb-ana-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('.vb-tab');
   if (!b) return;
@@ -10885,3 +10979,11 @@ addEventListener('keydown', (e) => {
 }, true);
 
 addEventListener('popstate', () => { if ($('vbfeed') && !$('vbfeed').hidden) vbookHideFeed(); });
+new MutationObserver(() => {
+  if (!$('wsd').hidden || !VBOOK.pausedByWsd) return;
+  VBOOK.pausedByWsd = false;
+  if ($('vbfeed').hidden) return;
+  const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + VBOOK.cur + '"]');
+  const v = card && card.querySelector('video');
+  if (v && v.paused) { v.muted = VBOOK.muted; v.play().catch(() => {}); }
+}).observe($('wsd'), { attributes: true, attributeFilter: ['hidden'] });
