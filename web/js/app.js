@@ -10889,7 +10889,7 @@ function vbookOpenSentenceAnalysis() {
   if (ai) {
     html += '<div class="vbsa-sec">AI 整句解析</div>';
     html += '<div class="vbsa-ai">';
-    html += `<div class="vbsa-ai-chunks">${ai.chunks.map(c => `<div class="vbsa-ai-chunk"><span class="vbsa-ai-cj">${esc(c.jp)}</span><span class="vbsa-ai-cr">${esc(c.role || '')}</span><div class="vbsa-ai-cz">${esc(c.zh || '')}</div></div>`).join('')}</div>`;
+    html += `<div class="vbsa-ai-chunks">${ai.chunks.map((c, ci) => `<div class="vbsa-ai-chunk"><span class="vbsa-ai-cj">${esc(c.jp)}</span><span class="vbsa-ai-cr">${esc(c.role || '')}</span><button class="vbsa-ai-cspk" type="button" data-ci="${ci}" title="播放这个成份" aria-label="播放这个成份">${SVG_SPEAK}</button><div class="vbsa-ai-cz">${esc(c.zh || '')}</div></div>`).join('')}</div>`;
     if (ai.structure) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">骨架</span><div>${esc(ai.structure)}</div></div>`;
     if (ai.grammar) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">语法</span><div>${esc(ai.grammar)}</div></div>`;
     if (ai.literal) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">直译</span><div>${esc(ai.literal)}</div></div>`;
@@ -10920,8 +10920,7 @@ function vbookOpenSentenceAnalysis() {
   }
   $('vbsa-body').innerHTML = html;
   $('vbsa-body').querySelectorAll('.vbsa-w').forEach(el => el.onclick = () => dictLookupWord(el.dataset.w, el.dataset.w));
-  const splay = $('vbsa-body').querySelector('.vbsa-sent-play');
-  if (splay) splay.onclick = () => {
+  const playSentence = () => {
     VBOOK.pausedBySheet = false;
     if (!v) return;
     if (v.paused) {
@@ -10933,6 +10932,8 @@ function vbookOpenSentenceAnalysis() {
       v.pause();
     }
   };
+  const splay = $('vbsa-body').querySelector('.vbsa-sent-play');
+  if (splay) splay.onclick = playSentence;
   $('vbsa-body').querySelectorAll('.vbsa-spk').forEach((el, i) => {
     el.onclick = (e) => {
       e.stopPropagation();
@@ -10968,6 +10969,15 @@ function vbookOpenSentenceAnalysis() {
       if (v && !v.paused) { try { v.pause(); } catch (e2) {} }
       const g = grams[Number(el.dataset.i)];
       if (g && g.example) dictSpeak(g.example, '', el);
+    };
+  });
+  $('vbsa-body').querySelectorAll('.vbsa-ai-cspk').forEach(el => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      VBOOK.pausedBySheet = false;
+      if (v && !v.paused) { try { v.pause(); } catch (e2) {} }
+      const c = ai && ai.chunks[Number(el.dataset.ci)];
+      if (c) dictSpeak(c.jp, '', el);
     };
   });
   $('vbsa').hidden = false;
