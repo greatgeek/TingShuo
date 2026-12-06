@@ -10263,6 +10263,7 @@ document.addEventListener('click', e => {
     const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + (typeof VBOOK !== 'undefined' ? VBOOK.cur : -1) + '"]');
     const v = card && card.querySelector('video');
     if (v) { if (!v.paused) VBOOK.pausedByWsd = true; try { v.pause(); } catch (err) {} }
+    try { vbookHintOff(); } catch (err) {}
   }
   stopPlay();
   dictLookupWord(seg.dataset.s, q);
@@ -10686,7 +10687,7 @@ function vbookCardHTML(s, i) {
       <div class="vb-seq">第 ${s.seq} 句</div>
       <div class="vb-jp">${rubyHTML(s.ruby_tokens) || esc(s.text)}</div>
       <div class="vb-zh">${esc(s.translation || '')}</div>
-      <button class="vb-ask" type="button">问AI</button>
+      <div class="vb-hint">点词查词 · 点画面暂停/继续</div>
     </div>
   </section>`;
 }
@@ -10704,23 +10705,22 @@ async function vbookOpenFeed(epId, seq) {
     $('vbfeed-title').textContent = (VBOOK.ep.title || '剧集') + ' · ' + VBOOK.items.length + ' 句';
     $('vbfeed-count').textContent = '1 / ' + VBOOK.items.length;
     $('vbfeed-sound').textContent = '🔊';
+    VBOOK.rate = parseFloat(localStorage.getItem('ts_vb_rate') || '1') || 1;
+    $('vbfeed-speed').textContent = VBOOK.rate.toFixed(1) + '×';
+    const hideZh = localStorage.getItem('ts_vb_hide_zh') === '1';
+    document.body.classList.toggle('vb-hide-zh', hideZh);
+    $('vbfeed-zh').classList.toggle('off', hideZh);
+    document.body.classList.toggle('vb-hint-off', localStorage.getItem('ts_vb_hint_off') === '1');
+    $('vbfeed-bar-fill').style.width = '0%';
     $('vbfeed').hidden = false;
     if ($('vbsa') && !$('vbsa').hidden) vbookHideSentenceAnalysis(true);
     document.body.classList.add('vbfeed-on');
     sc.scrollTop = 0;
     sc.onclick = (e) => {
-      const b = e.target.closest('.vb-ask');
-      if (b) {
-        const card = b.closest('.vbcard');
-        const i = parseInt(card.dataset.i, 10);
-        if (VBOOK.items[i]) vbookAsk(VBOOK.items[i]);
-        return;
-      }
       const vid = e.target.closest('.vb-video');
-      if (vid) {
-        const card = vid.closest('.vbcard');
-        if (card && parseInt(card.dataset.i, 10) === VBOOK.cur) vbookTogglePlay();
-      }
+      if (!vid) return;
+      const card = vid.closest('.vbcard');
+      if (card && parseInt(card.dataset.i, 10) === VBOOK.cur) { vbookHintOff(); vbookTogglePlay(); }
     };
     sc.querySelectorAll('video').forEach(v => {
       v.addEventListener('play', () => { const c = v.closest('.vbcard'); const ic = c && c.querySelector('.vb-playicon'); if (ic) ic.hidden = true; });
@@ -10758,6 +10758,7 @@ function vbookActivate(i) {
     const v = c.querySelector('video');
     if (!v) return;
     if (j === i) {
+      v.playbackRate = VBOOK.rate || 1;
       v.muted = VBOOK.muted;
       v.currentTime = 0;
       v.play().catch(() => {
@@ -10768,6 +10769,8 @@ function vbookActivate(i) {
     }
   });
   $('vbfeed-count').textContent = (i + 1) + ' / ' + VBOOK.items.length;
+  $('vbfeed-bar-fill').style.width = ((i + 1) / VBOOK.items.length * 100).toFixed(2) + '%';
+  if (i > 0) vbookHintOff();
   if (VBOOK.ep) localStorage.setItem('ts_vb_' + VBOOK.ep.id, String(i + 1));
 }
 
@@ -10789,13 +10792,14 @@ function vbookOpenSentenceAnalysis() {
   VBOOK.pausedBySheet = !!(v && !v.paused);
   if (v && !v.paused) { try { v.pause(); } catch (e) {} }
   $('vbsa-title').textContent = '第 ' + s.seq + ' 句 · 本句生词与语法';
-  const words = s.words || [];
+  vbookHintOff();
+  const words = (s.words || []).slice().sort((a, b) => (a.in_notebook ? 1 : 0) - (b.in_notebook ? 1 : 0));
   const grams = s.grammar || [];
   const jp = rubyHTML(s.ruby_tokens) || esc(s.text);
   let html = `<div class="vbsa-sent"><div class="vbsa-sent-main"><div class="vbsa-sent-jp">${jp}</div><div class="vbsa-sent-zh">${esc(s.translation || '')}</div></div><button class="vbsa-sent-play" type="button" title="播放本句" aria-label="播放本句">${SVG_SPEAK}</button></div>`;
   html += '<div class="vbsa-sec">本句生词</div>';
   if (words.length) {
-    html += words.map(w => { const rd = vbookIsKata(w.word) ? '' : (w.reading || ''); return `<div class="vbsa-wrow"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span><span class="vbsa-mean">${esc(w.meaning || '')}</span><button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div>`; }).join('');
+    html += words.map(w => { const rd = vbookIsKata(w.word) ? '' : (w.reading || ''); return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span><span class="vbsa-mean">${esc(w.meaning || '')}</span><button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div>`; }).join('');
   } else {
     html += '<p class="hint">本句没有需要单独记的生词。</p>';
   }
@@ -10841,6 +10845,30 @@ function vbookHideSentenceAnalysis(silent) {
   const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + VBOOK.cur + '"]');
   const v = card && card.querySelector('video');
   if (v && v.paused) { v.muted = VBOOK.muted; v.play().catch(() => {}); }
+}
+
+function vbookHintOff() {
+  if (document.body.classList.contains('vb-hint-off')) return;
+  document.body.classList.add('vb-hint-off');
+  try { localStorage.setItem('ts_vb_hint_off', '1'); } catch (e) {}
+}
+function vbookApplyRate() {
+  const r = VBOOK.rate || 1;
+  document.querySelectorAll('#vbfeed-scroll video').forEach(v => { v.playbackRate = r; });
+}
+function vbookCycleSpeed() {
+  const rates = [1, 0.8, 0.6];
+  const i = rates.indexOf(VBOOK.rate || 1);
+  VBOOK.rate = rates[(i + 1) % rates.length];
+  try { localStorage.setItem('ts_vb_rate', String(VBOOK.rate)); } catch (e) {}
+  $('vbfeed-speed').textContent = VBOOK.rate.toFixed(1) + '×';
+  vbookApplyRate();
+}
+function vbookToggleZh() {
+  const off = !document.body.classList.contains('vb-hide-zh');
+  document.body.classList.toggle('vb-hide-zh', off);
+  $('vbfeed-zh').classList.toggle('off', off);
+  try { localStorage.setItem('ts_vb_hide_zh', off ? '1' : '0'); } catch (e) {}
 }
 
 function vbookTogglePlay() {
@@ -10955,6 +10983,9 @@ $('vbfeed-sound').onclick = () => {
   if (v) { v.muted = VBOOK.muted; if (!VBOOK.muted) v.play().catch(() => {}); }
 };
 $('vbfeed-ana').onclick = vbookOpenSentenceAnalysis;
+$('vbfeed-ask').onclick = () => { const s = VBOOK.items[VBOOK.cur]; if (s) vbookAsk(s); };
+$('vbfeed-speed').onclick = vbookCycleSpeed;
+$('vbfeed-zh').onclick = vbookToggleZh;
 $('vbsa-close').onclick = () => vbookHideSentenceAnalysis(false);
 $('vbsa-mask').onclick = () => vbookHideSentenceAnalysis(false);
 $('vb-ana-tabs').addEventListener('click', (e) => {
@@ -10975,7 +11006,19 @@ $('vb-ana-tabs').addEventListener('click', (e) => {
 });
 addEventListener('keydown', (e) => {
   if ($('vbfeed').hidden) return;
-  if (e.key === 'Escape') { e.preventDefault(); vbookHideFeed(); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); vbookHideFeed(); return; }
+  if (!$('wsd').hidden || !$('vbsa').hidden) return;
+  const sc = $('vbfeed-scroll');
+  if (e.key === 'ArrowDown' || e.key === 'PageDown') {
+    e.preventDefault(); e.stopPropagation();
+    sc.scrollTo({ top: (VBOOK.cur + 1) * sc.clientHeight, behavior: 'smooth' });
+  } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
+    e.preventDefault(); e.stopPropagation();
+    sc.scrollTo({ top: Math.max(0, VBOOK.cur - 1) * sc.clientHeight, behavior: 'smooth' });
+  } else if (e.code === 'Space') {
+    e.preventDefault(); e.stopPropagation();
+    vbookHintOff(); vbookTogglePlay();
+  }
 }, true);
 
 addEventListener('popstate', () => { if ($('vbfeed') && !$('vbfeed').hidden) vbookHideFeed(); });

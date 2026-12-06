@@ -5,8 +5,10 @@ package videobook
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/greatgeek/TingShuo/backend/internal/auth"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -154,6 +156,44 @@ func (h *Handler) Sentences(w http.ResponseWriter, r *http.Request) {
 		it.ClipURL = "/media/" + clip
 		items = append(items, it)
 	}
+	// 生词若已在用户生词库里，打标并排到后面：先学没收录的，减少重复
+	if uid := auth.FromContext(r.Context()); uid != "" {
+		rows2, err := h.pool.Query(r.Context(), `SELECT surface FROM word WHERE user_id = $1`, uid)
+		if err == nil {
+			known := map[string]bool{}
+			for rows2.Next() {
+				var sf string
+				if rows2.Scan(&sf) == nil {
+					known[sf] = true
+				}
+			}
+			rows2.Close()
+			type sWord struct {
+				Word       string `json:"word"`
+				Reading    string `json:"reading"`
+				POS        string `json:"pos"`
+				Meaning    string `json:"meaning"`
+				InNotebook bool   `json:"in_notebook,omitempty"`
+			}
+			for i := range items {
+				if len(items[i].Words) == 0 || string(items[i].Words) == "null" {
+					continue
+				}
+				var ws []sWord
+				if json.Unmarshal(items[i].Words, &ws) != nil {
+					continue
+				}
+				for k := range ws {
+					ws[k].InNotebook = known[ws[k].Word]
+				}
+				sort.SliceStable(ws, func(a, b int) bool { return !ws[a].InNotebook && ws[b].InNotebook })
+				if b, err := json.Marshal(ws); err == nil {
+					items[i].Words = b
+				}
+			}
+		}
+	}
+
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"episode": ep, "items": items})
 }
 

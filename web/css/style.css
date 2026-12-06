@@ -3430,3 +3430,29 @@ body.vbfeed-on { overflow: hidden; }
   cursor: pointer; display: grid; place-items: center;
 }
 .vbsa-spk svg { width: 13px; height: 13px; }
+
+/* ===== 影视本：界面优化 ===== */
+.vbcard { justify-content: center; padding: 64px 16px 104px; }
+.vbfeed-title { flex: 1; min-width: 0; }
+.vb-jp .wseg { border-bottom-color: rgba(255, 255, 255, .28); }
+.vb-jp .wseg:hover { border-bottom-color: rgba(217, 84, 62, .9); }
+.vb-hint { margin-top: 12px; font-size: 11px; color: #6f7680; }
+.vb-hint-off .vb-hint { display: none; }
+.vb-hide-zh .vbcard .vb-zh { display: none; }
+.vbfeed-chip {
+  flex: none; border: 1px solid #232830; background: rgba(18, 21, 26, .9); color: #f2ede3;
+  border-radius: 999px; padding: 5px 10px; font-size: 11px; cursor: pointer; font-family: inherit;
+}
+.vbfeed-chip.off { color: #6f7680; border-color: #1b1f25; }
+.vbfeed-bar {
+  position: fixed; top: 50px; left: 50%; transform: translateX(-50%);
+  width: 100%; max-width: 560px; height: 2px; background: rgba(255, 255, 255, .08); z-index: 2;
+}
+.vbfeed-bar i { display: block; height: 100%; width: 0; background: #d9543e; transition: width .25s ease; }
+.vbfeed-acts { left: 50%; transform: translateX(-50%); right: auto; bottom: 20px; display: flex; gap: 10px; }
+.vbfeed-act.primary { background: #d9543e; border-color: #d9543e; color: #fff; }
+.vbsa-known {
+  font-size: 10px; color: #5d6b5a; border: 1px solid rgba(93, 107, 90, .35);
+  border-radius: 5px; padding: 0 5px; white-space: nowrap;
+}
+.vbsa-wrow.known .vbsa-w { color: var(--ink2); }
