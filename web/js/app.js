@@ -10247,9 +10247,10 @@ document.addEventListener('click', e => {
   const host = seg.closest('.nb-sent .txt, .nb-phrase .txt') ? 'nb'
     : seg.closest('.usage-sent .txt') ? 'usage'
       : seg.closest('.dict-ex-jp') ? 'wsd'
-        : seg.closest('.gra-ex-text') ? 'gra'
-          : seg.closest('#rec-lines, #rec-focus') ? 'rec'
-            : '';
+        : seg.closest('.vb-jp') ? 'vb'
+          : seg.closest('.gra-ex-text') ? 'gra'
+            : seg.closest('#rec-lines, #rec-focus') ? 'rec'
+              : '';
   if (!host) return;
   const q = (seg.dataset.q || seg.dataset.s || '').trim();
   if (!q || recIsPunct(q)) return;
@@ -10257,6 +10258,12 @@ document.addEventListener('click', e => {
   if (host === 'nb' && PL && !PL.paused) nbPlayPause();
   if (host === 'rec' && REC_AUDIO) { try { REC_AUDIO.pause(); } catch (err) {} }
   if (host === 'usage' || host === 'wsd') { try { wsStopAudio(); } catch (err) {} }
+  if (host === 'vb') {
+    try { wsStopAudio(); } catch (err) {}
+    const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + (typeof VBOOK !== 'undefined' ? VBOOK.cur : -1) + '"]');
+    const v = card && card.querySelector('video');
+    if (v) { try { v.pause(); } catch (err) {} }
+  }
   stopPlay();
   dictLookupWord(seg.dataset.s, q);
 }, true);
@@ -10617,3 +10624,264 @@ addEventListener('keydown', (e) => {
 }, true);
 
 if (TOKEN) afterLogin(); else { $('userchip').textContent = '未登录'; go('login'); }
+// ===== 影视本 =====
+const VBOOK = {
+  series: [], episodes: [], ep: null, items: [], cur: -1, muted: false,
+  obs: null, anaEp: null, anaTab: 'words', wordsByEp: {}, grammarByEp: {},
+};
+
+function vbookFmt(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+function vbookHira(rd) {
+  return String(rd || '').replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+function vbookIsKata(s) {
+  return !!s && /^[\u30a1-\u30f6\u30fc]+$/.test(s);
+}
+
+async function vbookGo() {
+  go('videobook');
+  await vbookLoad();
+}
+
+async function vbookLoad() {
+  const box = $('vb-series');
+  box.innerHTML = '<div class="card"><p class="hint">加载中…</p></div>';
+  try {
+    const d = await api('/videobooks/series');
+    VBOOK.series = d.items || [];
+    if (!VBOOK.series.length) {
+      box.innerHTML = '<div class="card"><p class="hint">暂无影视内容。</p></div>';
+      $('vb-stat').textContent = '0 部';
+      return;
+    }
+    let html = '', total = 0;
+    for (const s of VBOOK.series) {
+      const e = await api('/videobooks/series/' + encodeURIComponent(s.id) + '/episodes');
+      const eps = e.items || [];
+      total += eps.length;
+      html += `<div class="card vb-season">
+        <div class="card-head"><h2>${esc(s.title)}</h2><span class="status-chip">${eps.length} 集</span></div>
+        <p class="hint">${esc(s.description || '')}</p>
+        <div class="vb-episodes">${eps.map(it => `<button class="vb-episode" type="button" data-id="${escAttr(it.id)}"><b>${esc(it.title || ('第' + it.ep_no + '集'))}</b><span class="hint">${it.sentence_count} 句 · ${Math.max(1, Math.round((it.duration_ms || 0) / 60000))} 分钟</span></button>`).join('')}</div>
+      </div>`;
+    }
+    box.innerHTML = html;
+    $('vb-stat').textContent = VBOOK.series.length + ' 部 · ' + total + ' 集';
+    box.querySelectorAll('.vb-episode').forEach(b => b.onclick = () => vbookOpenFeed(b.dataset.id));
+  } catch (e) {
+    box.innerHTML = '<div class="card"><p class="hint">加载失败：' + esc(e.message) + '</p></div>';
+  }
+}
+
+function vbookCardHTML(s, i) {
+  return `<section class="vbcard" data-i="${i}" data-seq="${s.seq}">
+    <div class="vb-video"><video src="${escAttr(s.clip_url)}" loop playsinline preload="none" muted></video>
+      <div class="vb-meta">${s.flag ? `<span class="vb-flag">${esc(s.flag)}</span>` : ''}<span class="vb-time">${vbookFmt(s.start_ms)} – ${vbookFmt(s.end_ms)}</span></div>
+    </div>
+    <div class="vb-text">
+      <div class="vb-seq">第 ${s.seq} 句</div>
+      <div class="vb-jp">${rubyHTML(s.ruby_tokens) || esc(s.text)}</div>
+      <div class="vb-zh">${esc(s.translation || '')}</div>
+      <button class="vb-ask" type="button">问AI</button>
+    </div>
+  </section>`;
+}
+
+async function vbookOpenFeed(epId, seq) {
+  if (!epId) return;
+  try {
+    const d = await api('/videobooks/episodes/' + encodeURIComponent(epId) + '/sentences');
+    VBOOK.ep = d.episode;
+    VBOOK.items = d.items || [];
+    VBOOK.cur = -1;
+    VBOOK.muted = false;
+    const sc = $('vbfeed-scroll');
+    sc.innerHTML = VBOOK.items.map((s, i) => vbookCardHTML(s, i)).join('');
+    $('vbfeed-title').textContent = (VBOOK.ep.title || '剧集') + ' · ' + VBOOK.items.length + ' 句';
+    $('vbfeed-count').textContent = '1 / ' + VBOOK.items.length;
+    $('vbfeed-sound').textContent = '🔊';
+    $('vbfeed').hidden = false;
+    document.body.classList.add('vbfeed-on');
+    sc.scrollTop = 0;
+    sc.onclick = (e) => {
+      const b = e.target.closest('.vb-ask');
+      if (!b) return;
+      const card = b.closest('.vbcard');
+      const i = parseInt(card.dataset.i, 10);
+      if (VBOOK.items[i]) vbookAsk(VBOOK.items[i]);
+    };
+    if (VBOOK.obs) VBOOK.obs.disconnect();
+    VBOOK.obs = new IntersectionObserver((es) => {
+      if ($('vbfeed').hidden) return;
+      es.forEach((e) => {
+        if (e.isIntersecting && e.intersectionRatio >= 0.6) {
+          const i = parseInt(e.target.dataset.i, 10);
+          if (i >= 0 && i !== VBOOK.cur) vbookActivate(i);
+        }
+      });
+    }, { root: sc, threshold: [0.6] });
+    sc.querySelectorAll('.vbcard').forEach(c => VBOOK.obs.observe(c));
+    let target = seq || parseInt(localStorage.getItem('ts_vb_' + epId) || '0', 10) || 1;
+    target = Math.min(Math.max(1, target), VBOOK.items.length);
+    requestAnimationFrame(() => {
+      const card = sc.querySelector('.vbcard[data-seq="' + target + '"]');
+      if (card) card.scrollIntoView();
+      vbookActivate(target - 1);
+    });
+  } catch (e) {
+    toast('影视本加载失败：' + e.message);
+  }
+}
+
+function vbookActivate(i) {
+  if (i < 0 || i >= VBOOK.items.length) return;
+  VBOOK.cur = i;
+  const sc = $('vbfeed-scroll');
+  sc.querySelectorAll('.vbcard').forEach((c, j) => {
+    const v = c.querySelector('video');
+    if (!v) return;
+    if (j === i) {
+      v.muted = VBOOK.muted;
+      v.currentTime = 0;
+      v.play().catch(() => {
+        if (!VBOOK.muted) { VBOOK.muted = true; v.muted = true; $('vbfeed-sound').textContent = '🔇'; v.play().catch(() => {}); }
+      });
+    } else {
+      v.pause();
+    }
+  });
+  $('vbfeed-count').textContent = (i + 1) + ' / ' + VBOOK.items.length;
+  if (VBOOK.ep) localStorage.setItem('ts_vb_' + VBOOK.ep.id, String(i + 1));
+}
+
+function vbookHideFeed() {
+  const sc = $('vbfeed-scroll');
+  if (sc) sc.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
+  $('vbfeed').hidden = true;
+  document.body.classList.remove('vbfeed-on');
+  if (VBOOK.obs) { VBOOK.obs.disconnect(); VBOOK.obs = null; }
+}
+
+function vbookAsk(s) {
+  vbookHideFeed();
+  AI_CTX = { text: s.text, ruby_tokens: s.ruby_tokens || [], translation: s.translation || '' };
+  aiOpen('vb:' + s.seq, {
+    hint: '可以问这句的任何问题：语法、语气、使用场景、近义词辨析…',
+    placeholder: '关于这句想问什么？',
+    ctxHTML: `
+      <div class="txt" style="font-size:15px">${rubyHTML(AI_CTX.ruby_tokens) || esc(AI_CTX.text)}</div>
+      <div class="zh">${esc(AI_CTX.translation)}</div>
+      <div class="zh lib-meta">${esc((VBOOK.ep && VBOOK.ep.title) || '')} · 第 ${s.seq} 句</div>`,
+  });
+}
+
+async function vbookOpenAnalysis(tab) {
+  if (!VBOOK.ep) return;
+  vbookHideFeed();
+  VBOOK.anaEp = VBOOK.ep;
+  VBOOK.anaTab = tab || 'words';
+  $('vb-ana-title').textContent = (VBOOK.ep.title || '剧集') + ' · 学习分析';
+  $('vb-ana-sub').textContent = '生词 / 语法';
+  go('vbanalysis');
+  vbookSwitchTab(VBOOK.anaTab);
+  try {
+    if (VBOOK.anaTab === 'words') {
+      if (!VBOOK.wordsByEp[VBOOK.ep.id]) {
+        const d = await api('/videobooks/episodes/' + encodeURIComponent(VBOOK.ep.id) + '/words');
+        VBOOK.wordsByEp[VBOOK.ep.id] = d.items || [];
+      }
+      vbookRenderWords();
+    } else {
+      if (!VBOOK.grammarByEp[VBOOK.ep.id]) {
+        const d = await api('/videobooks/episodes/' + encodeURIComponent(VBOOK.ep.id) + '/grammar');
+        VBOOK.grammarByEp[VBOOK.ep.id] = d.items || [];
+      }
+      vbookRenderGrammar();
+    }
+  } catch (e) {
+    toast('分析加载失败：' + e.message);
+  }
+}
+
+function vbookSwitchTab(tab) {
+  VBOOK.anaTab = tab === 'grammar' ? 'grammar' : 'words';
+  document.querySelectorAll('#vb-ana-tabs .vb-tab').forEach(b => b.classList.toggle('on', b.dataset.t === VBOOK.anaTab));
+  $('vb-ana-words').hidden = VBOOK.anaTab !== 'words';
+  $('vb-ana-grammar').hidden = VBOOK.anaTab !== 'grammar';
+  if (VBOOK.anaEp && VBOOK.anaTab === 'words' && !$('vb-ana-words').innerHTML) {
+    if (VBOOK.wordsByEp[VBOOK.anaEp.id]) vbookRenderWords();
+  }
+  if (VBOOK.anaEp && VBOOK.anaTab === 'grammar' && !$('vb-ana-grammar').innerHTML) {
+    if (VBOOK.grammarByEp[VBOOK.anaEp.id]) vbookRenderGrammar();
+  }
+}
+
+function vbookRenderWords() {
+  const ep = VBOOK.anaEp;
+  const list = (VBOOK.wordsByEp[ep.id] || []);
+  const box = $('vb-ana-words');
+  if (!list.length) { box.innerHTML = '<div class="card"><p class="hint">暂无生词统计。</p></div>'; return; }
+  box.innerHTML = list.map((w, i) => {
+    const rd = vbookIsKata(w.word) ? '' : vbookHira(w.reading);
+    const ex = VBOOK.items.find(s => s.seq === w.first_seq);
+    return `<div class="vb-wrow">
+      <span class="vb-wrank">${i + 1}</span>
+      <div class="vb-wmain">
+        <div class="vb-wtop"><span class="vb-word" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vb-reading">${esc(rd)}</span>` : ''}<span class="vb-pos">${esc(w.pos)}</span><span class="vb-cnt">×${w.count}</span></div>
+        <div class="vb-meaning">${esc(w.meaning)}</div>
+        ${ex ? `<a class="vb-ex" data-seq="${w.first_seq}">第 ${w.first_seq} 句 · ${esc(ex.text)}</a>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('.vb-word').forEach(el => el.onclick = () => dictLookupWord(el.dataset.w, el.dataset.w));
+  box.querySelectorAll('.vb-ex').forEach(el => el.onclick = () => vbookOpenFeed(ep.id, parseInt(el.dataset.seq, 10)));
+}
+
+function vbookRenderGrammar() {
+  const ep = VBOOK.anaEp;
+  const list = (VBOOK.grammarByEp[ep.id] || []);
+  const box = $('vb-ana-grammar');
+  if (!list.length) { box.innerHTML = '<div class="card"><p class="hint">暂无语法分析。</p></div>'; return; }
+  box.innerHTML = list.map(g => {
+    const exs = (g.examples || []).map(e => `<a class="vb-gex" data-seq="${e.seq}"><span class="vb-gjp">${esc(e.jp)}</span><span class="vb-gzh">${esc(e.zh || '')}</span></a>`).join('');
+    return `<div class="vb-gcard"><div class="vb-gpat">${esc(g.pattern)}</div><div class="vb-gexp">${esc(g.explanation)}</div>${exs}</div>`;
+  }).join('');
+  box.querySelectorAll('.vb-gex').forEach(el => el.onclick = () => vbookOpenFeed(ep.id, parseInt(el.dataset.seq, 10)));
+}
+
+$('home-vb-btn').onclick = () => vbookGo();
+$('vbfeed-close').onclick = vbookHideFeed;
+$('vbfeed-sound').onclick = () => {
+  VBOOK.muted = !VBOOK.muted;
+  $('vbfeed-sound').textContent = VBOOK.muted ? '🔇' : '🔊';
+  const card = $('vbfeed-scroll').querySelector('.vbcard[data-i="' + VBOOK.cur + '"]');
+  const v = card && card.querySelector('video');
+  if (v) { v.muted = VBOOK.muted; if (!VBOOK.muted) v.play().catch(() => {}); }
+};
+$('vbfeed-words').onclick = () => vbookOpenAnalysis('words');
+$('vbfeed-grammar').onclick = () => vbookOpenAnalysis('grammar');
+$('vb-ana-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('.vb-tab');
+  if (!b) return;
+  vbookSwitchTab(b.dataset.t);
+  if (!VBOOK.anaEp) return;
+  if (VBOOK.anaTab === 'words' && !VBOOK.wordsByEp[VBOOK.anaEp.id]) {
+    api('/videobooks/episodes/' + encodeURIComponent(VBOOK.anaEp.id) + '/words')
+      .then(d => { VBOOK.wordsByEp[VBOOK.anaEp.id] = d.items || []; vbookRenderWords(); })
+      .catch(err => toast('生词加载失败：' + err.message));
+  }
+  if (VBOOK.anaTab === 'grammar' && !VBOOK.grammarByEp[VBOOK.anaEp.id]) {
+    api('/videobooks/episodes/' + encodeURIComponent(VBOOK.anaEp.id) + '/grammar')
+      .then(d => { VBOOK.grammarByEp[VBOOK.anaEp.id] = d.items || []; vbookRenderGrammar(); })
+      .catch(err => toast('语法加载失败：' + err.message));
+  }
+});
+addEventListener('keydown', (e) => {
+  if ($('vbfeed').hidden) return;
+  if (e.key === 'Escape') { e.preventDefault(); vbookHideFeed(); }
+}, true);
+
+addEventListener('popstate', () => { if ($('vbfeed') && !$('vbfeed').hidden) vbookHideFeed(); });

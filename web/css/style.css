@@ -3282,3 +3282,88 @@ html.wsd-open, html.wsd-open body { overscroll-behavior-y: none; }
   .wscard-zh { font-size: 14px; }
   .wscard-word { top: calc(env(safe-area-inset-top, 0px) + 58px); }
 }
+
+/* ===== 影视本：全屏句卡流 ===== */
+body.vbfeed-on { overflow: hidden; }
+.vbfeed { position: fixed; inset: 0; z-index: 96; background: #0b0d10; color: #f2ede3; }
+.vbfeed[hidden] { display: none; }
+.vbfeed-scroll {
+  height: 100%; width: 100%; max-width: 560px; margin: 0 auto;
+  overflow-y: auto; overflow-x: hidden;
+  scroll-snap-type: y mandatory; overscroll-behavior: contain;
+}
+.vbcard {
+  height: 100%; scroll-snap-align: start; display: flex; flex-direction: column; justify-content: flex-start;
+  padding: 64px 16px 46px;
+}
+.vb-video { position: relative; min-width: 0; border-radius: 16px; overflow: hidden; background: #000; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.vb-video video { display: block; width: 100%; max-width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
+.vb-meta { position: absolute; left: 10px; bottom: 8px; right: 10px; display: flex; align-items: center; gap: 8px; }
+.vb-flag { color: #ffb4a6; border: 1px solid rgba(217,84,62,.55); background: rgba(11,13,16,.6); border-radius: 6px; padding: 1px 6px; font-size: 10px; }
+.vb-time { color: rgba(255,255,255,.55); font-size: 10px; font-family: ui-monospace, Menlo, monospace; }
+.vb-text { padding: 18px 6px 0; width: 100%; max-width: 100%; }
+.vb-seq { font-size: 11px; color: #d9543e; letter-spacing: .08em; margin-bottom: 6px; }
+.vb-jp { font-size: 22px; line-height: 2; margin: 0 0 10px; overflow-wrap: anywhere; word-break: break-word; }
+.vb-jp ruby rt { font-size: 11px; color: #9aa2ad; }
+.vb-jp .wseg { cursor: pointer; }
+.vb-zh { font-size: 14px; color: #9aa2ad; line-height: 1.8; margin: 0; overflow-wrap: anywhere; word-break: break-word; }
+.vb-ask {
+  margin-top: 10px; border: 1px solid #232830; background: rgba(18,21,26,.9); color: #f2ede3;
+  border-radius: 999px; padding: 6px 14px; font-size: 12px; cursor: pointer;
+}
+.vbfeed-hud {
+  position: fixed; top: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 560px; z-index: 2;
+  display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px;
+  background: linear-gradient(180deg, rgba(11,13,16,.95), rgba(11,13,16,0));
+}
+.vbfeed-close {
+  flex: none; width: 34px; height: 34px; border-radius: 50%; border: 1px solid #232830;
+  background: rgba(18,21,26,.9); color: #f2ede3; cursor: pointer; font-size: 15px;
+}
+.vbfeed-title { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vbfeed-count { margin-left: auto; font-size: 11px; color: #9aa2ad; font-family: ui-monospace, Menlo, monospace; }
+.vbfeed-icon { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 1px solid #232830; background: rgba(18,21,26,.9); color: #f2ede3; cursor: pointer; }
+.vbfeed-acts {
+  position: fixed; right: max(14px, calc(50% - 266px)); bottom: 18px; z-index: 2; display: flex; gap: 8px;
+}
+.vbfeed-act {
+  border: 1px solid #232830; background: rgba(18,21,26,.9); color: #f2ede3;
+  border-radius: 999px; padding: 8px 14px; font-size: 12px; cursor: pointer;
+}
+
+/* ===== 影视本：剧集列表 / 分析页 ===== */
+.vb-head { margin-bottom: 12px; }
+.vb-season { margin-top: 12px; }
+.vb-episodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+.vb-episode {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 12px 14px; color: var(--ink);
+}
+.vb-episode b { font-size: 15px; }
+.vb-episode .hint { margin: 0; font-size: 12px; }
+.vb-episode:hover { border-color: rgba(184,64,44,.35); background: var(--accent-soft); }
+.vb-tabs { display: flex; gap: 8px; margin-top: 12px; }
+.vb-tab {
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink2);
+  border-radius: 999px; padding: 6px 14px; font-size: 12px; cursor: pointer;
+}
+.vb-tab.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.vb-wrow {
+  display: flex; gap: 10px; align-items: flex-start; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; margin: 8px 0;
+}
+.vb-wrank { width: 24px; flex: none; color: var(--accent); font-size: 12px; font-weight: 700; margin-top: 2px; }
+.vb-wmain { flex: 1; min-width: 0; }
+.vb-wtop { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.vb-word { font-size: 19px; font-weight: 600; cursor: pointer; }
+.vb-reading { color: var(--ink2); font-size: 12px; }
+.vb-pos { font-size: 10px; color: var(--accent); border: 1px solid rgba(184,64,44,.25); border-radius: 5px; padding: 0 5px; }
+.vb-cnt { margin-left: auto; color: var(--ink2); font-size: 11px; font-family: ui-monospace, Menlo, monospace; }
+.vb-meaning { font-size: 13px; color: var(--ink2); margin-top: 3px; }
+.vb-ex { display: block; font-size: 12px; color: #8a7a63; margin-top: 5px; text-decoration: none; border-top: 1px dashed var(--line); padding-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.vb-gcard { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 12px 0; }
+.vb-gpat { font-size: 17px; font-weight: 700; color: var(--accent); }
+.vb-gexp { font-size: 13.5px; color: var(--ink); line-height: 1.8; margin: 6px 0 4px; }
+.vb-gex { display: block; background: var(--paper); border-radius: 10px; padding: 8px 10px; margin-top: 7px; cursor: pointer; }
+.vb-gjp { display: block; font-size: 15px; line-height: 1.8; }
+.vb-gzh { display: block; font-size: 12px; color: var(--ink2); margin-top: 2px; }

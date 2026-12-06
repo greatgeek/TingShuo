@@ -32,6 +32,7 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/study"
 	"github.com/greatgeek/TingShuo/backend/internal/tts"
 	"github.com/greatgeek/TingShuo/backend/internal/user"
+	"github.com/greatgeek/TingShuo/backend/internal/videobook"
 	"github.com/greatgeek/TingShuo/backend/internal/word"
 	"github.com/greatgeek/TingShuo/backend/internal/wordassoc"
 	"github.com/greatgeek/TingShuo/backend/internal/wordclip"
@@ -103,6 +104,7 @@ func run() error {
 	podH.StartWorker(ctx) // 长片一集要跑十几分钟，生成走后台任务，前端轮询进度
 	favH := favorite.NewHandler(pool)
 	wordH := word.NewHandler(pool)
+	vbH := videobook.NewHandler(pool)
 	clipH := wordclip.NewHandler(pool)
 	clipH.SetMediaRoot(podcast.MediaRoot())
 	assocH := wordassoc.NewHandler(pool)
@@ -219,6 +221,12 @@ func run() error {
 			sec.Get("/study/day/{date}", stH.Day)
 			sec.Get("/study/settings", stH.GetSettings)
 			sec.Put("/study/settings", stH.PutSettings)
+
+			sec.Get("/videobooks/series", vbH.Series)
+			sec.Get("/videobooks/series/{id}/episodes", vbH.Episodes)
+			sec.Get("/videobooks/episodes/{id}/sentences", vbH.Sentences)
+			sec.Get("/videobooks/episodes/{id}/words", vbH.Words)
+			sec.Get("/videobooks/episodes/{id}/grammar", vbH.Grammar)
 
 			gpH := grammar.NewHandler(pool)
 			sec.Get("/grammar/lessons", gpH.Lessons)
