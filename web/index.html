@@ -429,39 +429,50 @@
       </div>
       <div class="nb-strip-btns">
         <button class="btn ghost" id="nb-share-back" type="button" hidden>← 资源</button>
-        <button class="btn ghost nb-share-btn" id="nb-share-btn" type="button" title="把这个生词本共享给所有人">共享</button>
-        <span class="nb-tool-sep" id="nb-tool-sep"></span>
-        <button class="btn ghost nb-icon" id="nb-pod-btn" title="用本单元的词和句子生成播客" aria-label="生成播客">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M9 21h6"/></svg>
-        </button>
-        <button class="btn ghost nb-icon" id="nb-lpod-btn" title="本课播客（可后退 / 前进 10 秒）" aria-label="本课播客" hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.5" y="14.5" width="4" height="7" rx="1.8"/><rect x="17.5" y="14.5" width="4" height="7" rx="1.8"/></svg>
-        </button>
-        <button class="btn ghost nb-icon" id="nb-copy-btn" title="复制本单元全部词和句子" aria-label="复制本单元">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="10" height="10" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
-        </button>
-        <button class="btn ghost nb-icon" id="nb-export-btn" title="导出本单元词和句子（txt + csv）" aria-label="导出本单元">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-        </button>
         <button class="btn ghost nb-icon nb-feed" id="nb-feed-btn" title="刷视频：影视原声 + 字幕，一滑一条" aria-label="刷视频">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="m10 9 5 3-5 3V9Z"/></svg>
         </button>
         <button class="btn ghost nb-icon nb-test" id="nb-test-btn" title="测试本目录全部词（句子挖空为主）" aria-label="测试本目录">测</button>
-        <button class="btn ghost nb-icon" id="nb-gra-btn" title="本课语法点与例句" aria-label="本课语法" hidden>法</button>
+        <div class="nb-more-wrap">
+          <button class="btn ghost nb-icon" id="nb-more-btn" type="button" title="更多操作" aria-label="更多操作">⋯</button>
+          <div class="nb-more-menu" id="nb-more-menu" hidden>
+            <button class="btn ghost nb-share-btn nb-more-item" id="nb-share-btn" type="button" title="把这个生词本共享给所有人">共享生词本<span class="nb-more-state" id="nb-share-state"></span></button>
+            <button class="btn ghost nb-icon nb-more-item" id="nb-pod-btn" title="用本单元的词和句子生成播客" aria-label="生成播客">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M9 21h6"/></svg>
+              <span>生成播客</span>
+            </button>
+            <button class="btn ghost nb-icon nb-more-item" id="nb-lpod-btn" title="本课播客（可后退 / 前进 10 秒）" aria-label="本课播客" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.5" y="14.5" width="4" height="7" rx="1.8"/><rect x="17.5" y="14.5" width="4" height="7" rx="1.8"/></svg>
+              <span>本课播客</span>
+            </button>
+            <div class="nb-more-sep"></div>
+            <button class="btn ghost nb-icon nb-more-item" id="nb-copy-btn" title="复制本单元全部词和句子" aria-label="复制本单元">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="10" height="10" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+              <span>复制本单元</span>
+            </button>
+            <button class="btn ghost nb-icon nb-more-item" id="nb-export-btn" title="导出本单元词和句子（txt + csv）" aria-label="导出本单元">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span>导出 txt + csv</span>
+            </button>
+            <button class="btn ghost nb-icon nb-more-item" id="nb-gra-btn" title="本课语法点与例句" aria-label="本课语法" hidden><span class="nb-more-ic">法</span><span>本课语法</span></button>
+            <div class="nb-more-sep"></div>
+            <button class="btn ghost nb-icon nb-more-item nb-kbd" id="nb-kbd-btn" type="button" aria-label="键盘快捷键">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
+              <span>键盘快捷键</span>
+              <span class="nb-kbd-pop" role="tooltip">
+                <span class="nb-kbd-row"><kbd>←</kbd><kbd>↑</kbd><em>上一个</em></span>
+                <span class="nb-kbd-row"><kbd>→</kbd><kbd>↓</kbd><em>下一个</em></span>
+                <span class="nb-kbd-row"><kbd class="wide">空格</kbd><em>暂停 / 继续</em></span>
+                <span class="nb-kbd-note">全播时生效</span>
+              </span>
+            </button>
+          </div>
+        </div>
         <div class="nb-play-group" id="nb-play-group">
           <button class="btn ghost nb-icon" id="nb-play-cfg" title="播放设置" aria-label="播放设置">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/></svg>
           </button>
           <button class="btn accent" id="nb-play-all" title="按设置连播本目录全部词与例句">▶ 全播</button>
-          <button class="btn ghost nb-icon nb-kbd" id="nb-kbd-btn" type="button" aria-label="键盘快捷键说明">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
-            <span class="nb-kbd-pop" role="tooltip">
-              <span class="nb-kbd-row"><kbd>←</kbd><kbd>↑</kbd><em>上一个</em></span>
-              <span class="nb-kbd-row"><kbd>→</kbd><kbd>↓</kbd><em>下一个</em></span>
-              <span class="nb-kbd-row"><kbd class="wide">空格</kbd><em>暂停 / 继续</em></span>
-              <span class="nb-kbd-note">全播时生效</span>
-            </span>
-          </button>
         </div>
       </div>
     </div>

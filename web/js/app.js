@@ -3569,7 +3569,7 @@ function renderNbStrip() {
   // 共享只读浏览：没有编辑工具，只留目录选择与返回
   $('nb-share-back').hidden = !shared;
   $('nb-share-btn').hidden = shared || !nb;
-  $('nb-share-btn').textContent = nb && nb.shared ? '已共享' : '共享';
+  $('nb-share-state').textContent = nb && nb.shared ? '已共享' : '';
   $('nb-share-btn').classList.toggle('on', !!(nb && nb.shared));
   $('nb-pod-btn').hidden = shared;
   $('nb-copy-btn').hidden = shared || !dir;
@@ -3580,7 +3580,10 @@ function renderNbStrip() {
   $('nb-play-cfg').hidden = shared;
   $('nb-play-all').hidden = shared;
   $('nb-kbd-btn').hidden = shared;
-  $('nb-tool-sep').hidden = shared;
+  const nbSep = $('nb-tool-sep');
+  if (nbSep) nbSep.hidden = shared;
+  $('nb-more-btn').hidden = shared;
+  $('nb-more-menu').hidden = true;
   $('nb-play-group').hidden = shared;
   // 本课播客：当前目录能向上找到「第N课」且该课有音频时才出现
   const lpodNo = nbGrammarLessonNo();
@@ -9329,6 +9332,19 @@ $('nb-tab-mine').onclick = (e) => { e.stopPropagation(); if (NB_SHARE) { NB_SHAR
 $('nb-tab-fav').onclick = (e) => { e.stopPropagation(); if (NB_SHARE) openNbPicker('share'); else openNbPicker('fav'); };
 $('nb-tab-add').onclick = (e) => { e.stopPropagation(); if (NB_SHARE) { nbLeaveShare(); return; } openNbPicker('mine'); nbNewStart('nb'); };
 $('nb-share-btn').onclick = (e) => { e.stopPropagation(); nbShareOpen(); };
+// 更多菜单：点按钮开合；点外部或点菜单项后收起（键盘说明项例外，展开行内提示）
+$('nb-more-btn').onclick = (e) => { e.stopPropagation(); const m = $('nb-more-menu'); m.hidden = !m.hidden; };
+document.addEventListener('click', (e) => {
+  if (!e.target.closest || !e.target.closest('.nb-more-wrap')) {
+    $('nb-more-menu').hidden = true;
+    $('nb-kbd-btn').classList.remove('tip-open');
+  }
+});
+$('nb-more-menu').addEventListener('click', (e) => {
+  const it = e.target.closest('.nb-more-item');
+  if (!it || it.id === 'nb-kbd-btn') return;
+  setTimeout(() => { $('nb-more-menu').hidden = true; }, 0);
+}, true);
 $('nb-share-back').onclick = (e) => { e.stopPropagation(); nbLeaveShare(); };
 $('nb-play-all').onclick = (e) => { e.stopPropagation(); nbPlayStart(); };
 $('nb-kbd-btn').onclick = (e) => {
@@ -10797,17 +10813,21 @@ function vbookOpenSentenceAnalysis() {
   const grams = s.grammar || [];
   const jp = rubyHTML(s.ruby_tokens) || esc(s.text);
   let html = `<div class="vbsa-sent"><div class="vbsa-sent-main"><div class="vbsa-sent-jp">${jp}</div><div class="vbsa-sent-zh">${esc(s.translation || '')}</div></div><button class="vbsa-sent-play" type="button" title="播放本句" aria-label="播放本句">${SVG_SPEAK}</button></div>`;
-  html += '<div class="vbsa-sec">本句生词</div>';
+  html += `<div class="vbsa-sec">本句生词${words.length ? ' · ' + words.length : ''}</div>`;
   if (words.length) {
-    html += words.map(w => { const rd = vbookIsKata(w.word) ? '' : (w.reading || ''); return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span><span class="vbsa-mean">${esc(w.meaning || '')}</span><button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div>`; }).join('');
+    html += words.map(w => {
+      const rd = vbookIsKata(w.word) ? '' : (w.reading || '');
+      const varNote = w.surface && w.surface !== w.word ? `<span class="vbsa-var">句中：${esc(w.surface)}</span>` : '';
+      return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${varNote}</div></div>`;
+    }).join('');
   } else {
     html += '<p class="hint">本句没有需要单独记的生词。</p>';
   }
-  html += '<div class="vbsa-sec">本句语法</div>';
+  html += `<div class="vbsa-sec">本句语法${grams.length ? ' · ' + grams.length : ''}</div>`;
   if (grams.length) {
-    html += grams.map(g => `<div class="vbsa-g"><div class="vbsa-gp">${esc(g.pattern)}</div><div class="vbsa-ge">${esc(g.explanation)}</div></div>`).join('');
+    html += grams.map(g => `<div class="vbsa-g"><div class="vbsa-gp">${esc(g.pattern)}${g.level ? `<span class="vbsa-glv">${esc(g.level)}</span>` : ''}</div>${g.connect ? `<div class="vbsa-gc">接续：${esc(g.connect)}</div>` : ''}<div class="vbsa-ge">${esc(g.explanation)}</div></div>`).join('');
   } else {
-    html += '<p class="hint">本句没有标注语法点，重点放在词汇和语感。</p>';
+    html += '<p class="hint">本句没有需要标注的语法点，直接跟读语感即可。</p>';
   }
   $('vbsa-body').innerHTML = html;
   $('vbsa-body').querySelectorAll('.vbsa-w').forEach(el => el.onclick = () => dictLookupWord(el.dataset.w, el.dataset.w));

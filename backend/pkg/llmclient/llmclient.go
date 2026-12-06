@@ -12,21 +12,26 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type Client struct {
-	baseURL string // 形如 https://api.minimaxi.com/v1（不带尾斜杠）
-	apiKey  string
-	model   string
-	http    *http.Client
+	baseURL     string // 形如 https://api.minimaxi.com/v1（不带尾斜杠）
+	apiKey      string
+	fallbackKey string // 主 key 限额时使用；LLM_API_KEY_FALLBACK
+	model       string
+	http        *http.Client
+	quotaMu     sync.Mutex
+	quotaUntil  time.Time // 主 key 限额后的冷却期，期内直接走后备 key
 }
 
 func New(baseURL, apiKey, model string) *Client {
 	return &Client{
-		baseURL: strings.TrimSuffix(baseURL, "/"),
-		apiKey:  apiKey,
-		model:   model,
+		baseURL:     strings.TrimSuffix(baseURL, "/"),
+		apiKey:      apiKey,
+		fallbackKey: strings.TrimSpace(os.Getenv("LLM_API_KEY_FALLBACK")),
+		model:       model,
 		// 推理模型（如 MiniMax M3）非流式响应需等全部 reasoning+content token 生成完，
 		// 大材料包（~4K out + reasoning）可达数分钟
 		http: &http.Client{Timeout: 600 * time.Second},
@@ -83,31 +88,94 @@ func (c *Client) chat(ctx context.Context, prompt string, extra map[string]any) 
 	if err != nil {
 		return "", 0, 0, err
 	}
+	keys := c.requestKeys()
+	var lastErr error
+	for i, key := range keys {
+		content, pt, ct, quota, err := c.chatOnce(ctx, body, key)
+		if err == nil {
+			return content, pt, ct, nil
+		}
+		lastErr = err
+		if !quota || i == len(keys)-1 {
+			break
+		}
+		// 主 key 限额：10 分钟内直接走后备 key，避免每次都先撞一次 429
+		c.markQuota()
+		fmt.Println("[llm] primary key quota exhausted, retrying with fallback key")
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("LLM 无可用响应")
+	}
+	return "", 0, 0, lastErr
+}
+
+func (c *Client) requestKeys() []string {
+	if c.fallbackKey == "" || c.fallbackKey == c.apiKey {
+		return []string{c.apiKey}
+	}
+	c.quotaMu.Lock()
+	cooling := time.Now().Before(c.quotaUntil)
+	c.quotaMu.Unlock()
+	if cooling {
+		return []string{c.fallbackKey}
+	}
+	return []string{c.apiKey, c.fallbackKey}
+}
+
+func (c *Client) markQuota() {
+	c.quotaMu.Lock()
+	c.quotaUntil = time.Now().Add(10 * time.Minute)
+	c.quotaMu.Unlock()
+}
+
+// chatOnce 用指定 key 发一次请求；quota=true 表示可尝试后备 key。
+func (c *Client) chatOnce(ctx context.Context, body []byte, key string) (content string, promptTokens, completionTokens int, quota bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		c.baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, false, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", 0, 0, fmt.Errorf("LLM 请求失败: %w", err)
+		return "", 0, 0, false, fmt.Errorf("LLM 请求失败: %w", err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return "", 0, 0, fmt.Errorf("LLM 返回 %d: %s", resp.StatusCode, truncate(string(raw), 300))
+		return "", 0, 0, isQuotaResponse(resp.StatusCode, raw),
+			fmt.Errorf("LLM 返回 %d: %s", resp.StatusCode, truncate(string(raw), 300))
 	}
 	var cr chatResponse
 	if err := json.Unmarshal(raw, &cr); err != nil {
-		return "", 0, 0, fmt.Errorf("LLM 响应解析失败: %w", err)
+		return "", 0, 0, false, fmt.Errorf("LLM 响应解析失败: %w", err)
 	}
+	pt, ct := cr.Usage.PromptTokens, cr.Usage.CompletionTokens
 	if len(cr.Choices) == 0 {
-		return "", 0, 0, fmt.Errorf("LLM 响应缺少 choices: %s", truncate(string(raw), 300))
+		// MiniMax 限额时也可能返回 200 + 0 token，而不只是 429
+		return "", pt, ct, cr.Usage.TotalTokens == 0,
+			fmt.Errorf("LLM 响应缺少 choices: %s", truncate(string(raw), 300))
 	}
-	return cr.Choices[0].Message.Content, cr.Usage.PromptTokens, cr.Usage.CompletionTokens, nil
+	content = strings.TrimSpace(cr.Choices[0].Message.Content)
+	if content == "" {
+		return "", pt, ct, ct == 0, fmt.Errorf("LLM 响应为空")
+	}
+	return content, pt, ct, false, nil
+}
+
+func isQuotaResponse(status int, raw []byte) bool {
+	if status == http.StatusTooManyRequests || status == http.StatusPaymentRequired {
+		return true
+	}
+	s := strings.ToLower(string(raw))
+	for _, k := range []string{"quota", "exceeded", "insufficient", "balance", "rate limit", "limit reached"} {
+		if strings.Contains(s, k) {
+			return true
+		}
+	}
+	return false
 }
 
 // ExtractJSON 从模型回复中提取 JSON 主体。

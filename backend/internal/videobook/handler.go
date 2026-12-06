@@ -172,6 +172,7 @@ func (h *Handler) Sentences(w http.ResponseWriter, r *http.Request) {
 				Word       string `json:"word"`
 				Reading    string `json:"reading"`
 				POS        string `json:"pos"`
+				Surface    string `json:"surface,omitempty"`
 				Meaning    string `json:"meaning"`
 				InNotebook bool   `json:"in_notebook,omitempty"`
 			}
