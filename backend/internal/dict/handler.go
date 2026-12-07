@@ -112,9 +112,13 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		items = prefix
-		// 精确/前缀都没有时，按辞书形再试一次（食べました → 食べる）
+		// 精确/前缀都没有时，按辞书形再试一次（食べました → 食べる；寄れる → 寄る）
 		if len(items) == 0 {
-			if bases := baseForms(q); len(bases) > 0 {
+			bases := baseForms(q)
+			for _, b := range potentialBases(q) {
+				bases = appendUnique(bases, b)
+			}
+			if len(bases) > 0 {
 				baseItems, err := h.searchForms(ctx, bases, 5, "base")
 				if err != nil {
 					httpx.Err(w, httpx.Internal(err.Error()))
@@ -769,6 +773,54 @@ func baseForms(q string) []string {
 			if len(out) >= 2 {
 				break
 			}
+		}
+	}
+	return out
+}
+
+// potentialBases 处理分词器没还原的可能形/命令形：寄れる→寄る、書ける→書く、食べろ→食べる。
+// 只做日语动词后缀的机械还原，命中与否仍交给词典判断。
+func potentialBases(q string) []string {
+	rs := []rune(q)
+	if len(rs) < 2 {
+		return nil
+	}
+	e2u := map[rune]rune{
+		'え': 'う', 'け': 'く', 'げ': 'ぐ', 'せ': 'す', 'ぜ': 'ず',
+		'て': 'つ', 'で': 'づ', 'ね': 'ぬ', 'へ': 'ふ', 'べ': 'ぶ',
+		'め': 'む', 'れ': 'る', 'ぺ': 'ぷ', 'ろ': 'る',
+	}
+	out := []string{}
+	add := func(s string) {
+		if s != "" && s != q {
+			out = appendUnique(out, s)
+		}
+	}
+	// 食べられる → 食べる
+	if strings.HasSuffix(q, "られる") && len(rs) > 3 {
+		add(string(rs[:len(rs)-3]) + "る")
+	}
+	// 寄れる → 寄る；書ける → 書く；食べれる → 食べる
+	if strings.HasSuffix(q, "れる") && len(rs) >= 3 && !strings.HasSuffix(q, "られる") {
+		stem := rs[:len(rs)-1] // 去掉末尾「る」，末字应为 れ
+		if u, ok := e2u[stem[len(stem)-1]]; ok {
+			add(string(stem[:len(stem)-1]) + string(u))
+		}
+	}
+	// 命令形：寄れ→寄る、食べろ→食べる、しろ→する、来い→来る
+	switch q {
+	case "しろ":
+		add("する")
+	case "せよ":
+		add("する")
+	case "来い", "こい":
+		add("来る")
+	case "くれ":
+		add("くれる")
+	default:
+		last := rs[len(rs)-1]
+		if u, ok := e2u[last]; ok {
+			add(string(rs[:len(rs)-1]) + string(u))
 		}
 	}
 	return out
