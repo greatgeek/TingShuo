@@ -22,6 +22,7 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/generate"
 	"github.com/greatgeek/TingShuo/backend/internal/grammar"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
+	"github.com/greatgeek/TingShuo/backend/internal/knowledge"
 	"github.com/greatgeek/TingShuo/backend/internal/lesson"
 	"github.com/greatgeek/TingShuo/backend/internal/listening"
 	"github.com/greatgeek/TingShuo/backend/internal/notebook"
@@ -104,6 +105,7 @@ func run() error {
 	podH.StartWorker(ctx) // 长片一集要跑十几分钟，生成走后台任务，前端轮询进度
 	favH := favorite.NewHandler(pool)
 	wordH := word.NewHandler(pool)
+	knH := knowledge.NewHandler(pool)
 	vbH := videobook.NewHandler(pool)
 	clipH := wordclip.NewHandler(pool)
 	clipH.SetMediaRoot(podcast.MediaRoot())
@@ -162,6 +164,11 @@ func run() error {
 			sec.Get("/dict/audio", dictH.Audio)
 
 			sec.Get("/words/library", wordH.Library)
+			sec.Get("/words/origins", wordH.Origins)
+			sec.Get("/knowledge/search", knH.Search)
+			sec.Get("/knowledge/node", knH.Node)
+			sec.Get("/knowledge/relations", knH.Relations)
+			sec.Post("/knowledge/relations/hide", knH.HideRelation)
 			aiH := aiask.NewHandler(pool)
 			sec.Post("/ai/ask", aiH.Ask)
 			sec.Get("/ai/chat", aiH.Chat)

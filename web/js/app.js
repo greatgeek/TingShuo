@@ -57,6 +57,7 @@ const NAV_PARENT = {
   study: 'home',
   aiask: 'notebook',
   dict: 'home',
+  knowledge: 'home',
 };
 let CUR_SCREEN = 'login';
 let GEN_FROM = 'create';
@@ -311,7 +312,42 @@ async function afterLogin() {
   hideErr('home-err');
   await loadFavs();
   await loadReviewPool();
+  await loadWordOrigins();
   await loadHome();
+}
+
+// 片假名外来语原形：登录后拉一次全量缓存，生词本/影视本/背词/查词共用。
+let WORD_ORIGIN = {};
+async function loadWordOrigins() {
+  try {
+    const r = await api('/words/origins');
+    const m = {};
+    for (const o of (r.items || [])) {
+      if (!o || !o.surface || !o.origin) continue;
+      m[o.surface + '\x1f' + (o.reading || '')] = o;
+      if (!m[o.surface + '\x1f']) m[o.surface + '\x1f'] = o;
+    }
+    WORD_ORIGIN = m;
+  } catch (e) { /* 原形是增强信息，失败不影响主流程 */ }
+}
+
+function wordOriginOf(surface, reading) {
+  if (!surface) return null;
+  return WORD_ORIGIN[surface + '\x1f' + (reading || '')] || WORD_ORIGIN[surface + '\x1f'] || null;
+}
+
+function wordOriginLabel(o) {
+  if (!o || !o.origin) return '';
+  if (o.kind === 'wasei') return '和製英語 ' + o.origin;
+  const lang = o.lang_label || '';
+  if (o.kind === 'abbr') return (lang ? lang + '缩写 ' : '缩写 ') + o.origin;
+  return (lang ? lang + ' ' : '') + o.origin;
+}
+
+function wordOriginHTML(surface, reading) {
+  const o = wordOriginOf(surface, reading);
+  if (!o) return '';
+  return `<span class="word-origin" title="${escAttr(o.note || '外来语原形')}">${esc(wordOriginLabel(o))}</span>`;
 }
 
 // loadFavs 拉取收藏句/材料（学习屏星标与收藏视图的数据源）
@@ -383,7 +419,7 @@ function renderWordsView() {
       <span class="spk">${w.is_key ? '★' : ''}</span>
       <div class="wrap">
         <div class="txt">${rubyWordHTML(w.surface, w.reading)}</div>
-        <div class="zh">${esc(w.meaning || '')} ${esc(w.pos || '')}</div>
+        <div class="zh">${esc(w.meaning || '')} ${esc(w.pos || '')} ${wordOriginHTML(w.surface, w.reading)}</div>
       </div>
       <button class="play" title="展开用法">▾</button>`;
     div.onclick = () => toggleWordUsage(w, div);
@@ -2410,7 +2446,7 @@ function renderLibrary() {
       <span class="spk">${w.is_key ? '★' : ''}</span>
       <div class="wrap">
         <div class="txt">${rubyWordHTML(w.surface, w.reading)}</div>
-        <div class="zh">${esc(w.meaning || '')} ${esc(w.pos || '')} <span class="lib-meta">· ${w.lesson_count} 课${w.first_seen ? ' · 首见 ' + w.first_seen : ''}</span></div>
+        <div class="zh">${esc(w.meaning || '')} ${esc(w.pos || '')} ${wordOriginHTML(w.surface, w.reading)} <span class="lib-meta">· ${w.lesson_count} 课${w.first_seen ? ' · 首见 ' + w.first_seen : ''}</span></div>
       </div>
       <button class="word-speak" title="听单词发音">${SVG_SPEAK}</button>
       <button class="play" title="展开用法">${SVG_CHEV}</button>`;
@@ -2451,7 +2487,7 @@ function renderPickerList() {
       <input type="checkbox" ${PICKED.has(w.id) ? 'checked' : ''}>
       <div class="wrap">
         <div class="txt">${esc(w.surface)}${w.reading ? '（' + esc(w.reading) + '）' : ''}</div>
-        <div class="zh">${esc(w.meaning || '')} ${esc(w.pos || '')}</div>
+        <div class="zh">${esc(w.meaning || '')} ${esc(w.pos || '')} ${wordOriginHTML(w.surface, w.reading)}</div>
       </div>`;
     div.onclick = () => {
       if (PICKED.has(w.id)) PICKED.delete(w.id); else PICKED.add(w.id);
@@ -2758,7 +2794,7 @@ function wsBackFlipHTML(w) {
       ${rubyWordHTML(w.surface, w.reading)}
       <button class="ws-mini" data-act="ws-speak" data-arg="${w.id}" data-ver="${escAttr(w.reading || '')}" title="听单词发音">${SVG_SPEAK}</button>
     </div>
-    <div class="ws-meaning">${esc(w.meaning || '')} <span class="lib-meta">${esc(w.pos || '')}${w.is_key ? ' · ★重点' : ''}</span></div>
+    <div class="ws-meaning">${esc(w.meaning || '')} <span class="lib-meta">${esc(w.pos || '')}${w.is_key ? ' · ★重点' : ''}</span> ${wordOriginHTML(w.surface, w.reading)}</div>
     ${w.interval_days ? `<div class="rv-meta">间隔 ${w.interval_days} 天 · 错 ${w.error_count} 次</div>` : '<div class="rv-meta">首次学习</div>'}
     <div id="ws-hook"></div>
     <div id="ws-clips"></div>
@@ -2789,7 +2825,7 @@ function wsBackQuizHTML(w, ok, chosen) {
       <button class="ws-mini" data-act="ws-speak" data-arg="${w.id}" data-ver="${escAttr(w.reading || '')}" title="听单词发音">${SVG_SPEAK}</button>
       ${q.audio ? `<button class="ws-mini" data-act="ws-sent" title="听整句">${SVG_HEADPHONES}</button>` : ''}
     </div>
-    <div class="ws-meaning">${esc(w.meaning || '')} <span class="lib-meta">${esc(w.pos || '')}${w.is_key ? ' · ★重点' : ''}</span></div>
+    <div class="ws-meaning">${esc(w.meaning || '')} <span class="lib-meta">${esc(w.pos || '')}${w.is_key ? ' · ★重点' : ''}</span> ${wordOriginHTML(w.surface, w.reading)}</div>
     ${q.tokens ? `<div class="ws-sent-row">
       <div class="ws-cloze ws-cloze-full">${wsTokensFullHTML(q, w)}</div>
       <button class="ai-ask ws-ask" title="就这句问 AI">问AI</button>
@@ -3835,7 +3871,7 @@ function renderNbWords() {
     div.innerHTML = `
       <span class="spk">${i + 1}</span>
       <div class="wrap"><div class="txt">${w.ruby_tokens && w.ruby_tokens.length ? rubyHTML(w.ruby_tokens, 'plain') : rubyWordHTML(w.surface, w.reading)}</div>
-      <div class="zh">${esc(w.meaning || '')} ${esc(w.pos || '')}</div></div>` +
+      <div class="zh">${esc(w.meaning || '')} ${esc(w.pos || '')} ${wordOriginHTML(w.surface, w.reading)}</div></div>` +
       (shared ? '' :
       `<button class="word-assoc-btn" title="联想近义词、反义词、关联词"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"/></svg></span><span class="tx">联想</span></button>
       <button class="word-clip-btn" title="影视原声例句"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg></span><span class="tx">影视原声</span></button>`) +
@@ -8996,7 +9032,7 @@ function dictRenderResults(r) {
           ${it.match === 'prefix' ? '<span class="dict-badge alt">前缀</span>' : ''}
         </div>
       </div>
-      ${w.meaning ? `<div class="dict-gloss">${esc(w.meaning)}</div>` : ''}
+      ${w.meaning ? `<div class="dict-gloss">${esc(w.meaning)}${wordOriginHTML(w.surface, w.reading)}</div>` : ''}
       <div class="dict-detail" hidden></div>`;
     card.onclick = e => {
       // composedPath：按钮内元素可能在自身 onclick 里被 markBtnBusy 换掉，
@@ -9051,6 +9087,9 @@ function dictRenderDetail(it, d, box) {
   const senses = (d.zh && d.zh.senses) || [];
   const examples = (d.zh && d.zh.examples) || [];
   let html = '';
+  const mapO = wordOriginOf(word.surface, word.reading);
+  const o = d.origin || mapO;
+  if (o && !mapO) html += `<div class="dict-origin">原形 <b>${esc(wordOriginLabel(o))}</b></div>`;
   if (senses.length) {
     html += '<div class="dict-senses">' + senses.map(s =>
       `<div class="dict-sense"><span class="dict-sense-pos">${esc(s.pos || '释义')}</span><span>${esc((s.zh || []).join('、'))}</span></div>`).join('') + '</div>';
@@ -9173,7 +9212,7 @@ async function dictFallback(q, btn) {
     };
     DICT_DETAIL[0] = {
       entry_id: 0, forms: item.forms, readings: item.readings,
-      common: false, pos: [], glosses: [], zh: r.zh, cached: r.cached,
+      common: false, pos: [], glosses: [], zh: r.zh, origin: r.origin, cached: r.cached,
     };
     DICT_ITEMS = [item];
     dictRenderResults({ query: r.q, mode: 'jp', items: [item] });
@@ -9270,6 +9309,13 @@ $('home-gra-btn').onclick = goGrammar;
 $('home-nbres-btn').onclick = goNbres;
 $('nav-study').onclick = goStudy;
 $('nav-dict').onclick = () => go('dict');
+$('nav-knowledge').onclick = goKnowledge;
+$('kn-go').onclick = knSearch;
+$('kn-q').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); knSearch(); } };
+$('kn-chips').addEventListener('click', e => {
+  const b = e.target.closest('[data-q]');
+  if (b) knChip(b.dataset.q);
+});
 $('dict-go').onclick = dictSearch;
 $('dict-q').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); dictSearch(); } };
 $('dict-chips').addEventListener('click', e => {
@@ -10242,7 +10288,7 @@ async function wsdFallback(q, btn) {
     };
     DICT_DETAIL[0] = {
       entry_id: 0, forms: item.forms, readings: item.readings,
-      common: false, pos: [], glosses: [], zh: r.zh, cached: r.cached,
+      common: false, pos: [], glosses: [], zh: r.zh, origin: r.origin, cached: r.cached,
     };
     wsdRender({ query: r.q, mode: 'jp', items: [item] }, q, r.q);
   } catch (e) {
@@ -10699,6 +10745,275 @@ addEventListener('keydown', (e) => {
 }, true);
 
 if (TOKEN) afterLogin(); else { $('userchip').textContent = '未登录'; go('login'); }
+// ===== 知识关联（骨架：搜索 + 出现于；AI 关系后续接入） =====
+let KN_SEQ = 0;
+let KN_LAST = '';
+let KN_REL_SEQ = 0;
+let KN_STACK = [];
+let KN_CURRENT = null;
+
+function goKnowledge() {
+  stopPlay();
+  clipStopAll();
+  go('knowledge');
+  setTimeout(() => { const q = $('kn-q'); if (q) q.focus(); }, 60);
+}
+
+function knChip(q) {
+  $('kn-q').value = q;
+  knSearch();
+}
+
+async function knSearch() {
+  const q = $('kn-q').value.trim();
+  if (!q) { $('kn-q').focus(); return; }
+  KN_LAST = q;
+  KN_STACK = [];
+  KN_CURRENT = null;
+  const seq = ++KN_SEQ;
+  const box = $('kn-results');
+  $('kn-node').innerHTML = '';
+  box.innerHTML = '<div class="card"><p class="hint">搜索中…</p></div>';
+  try {
+    const r = await api('/knowledge/search?q=' + encodeURIComponent(q));
+    if (seq !== KN_SEQ) return;
+    knRenderResults(r, q);
+  } catch (e) {
+    if (seq === KN_SEQ) box.innerHTML = `<div class="card"><p class="err" style="display:block">搜索失败：${esc(e.message)}</p></div>`;
+  }
+}
+
+function knRenderResults(r, q) {
+  const box = $('kn-results');
+  const words = r.words || [];
+  const grams = r.grammar || [];
+  if (!words.length && !grams.length) {
+    box.innerHTML = `<div class="card"><div class="empty-state">
+      <span class="es-ic">${SVG_SEARCH}</span>
+      <b>没有找到「${esc(q)}」</b>
+      <p>换个词面、读音或语法说法再试试。</p>
+    </div></div>`;
+    return;
+  }
+  let html = '';
+  if (words.length) {
+    html += `<div class="card kn-rescard"><div class="card-head"><h2>词</h2><span class="status-chip">${words.length}</span></div>` +
+      words.map(w => `<button class="kn-hit" type="button" data-t="word" data-k="${escAttr(w.key)}">
+        <span class="kn-hit-t">${rubyWordHTML(w.title, w.reading) || esc(w.title)}</span>
+        <span class="kn-hit-s">${esc(w.sub || '')}</span>
+      </button>`).join('') + '</div>';
+  }
+  if (grams.length) {
+    html += `<div class="card kn-rescard"><div class="card-head"><h2>语法</h2><span class="status-chip">${grams.length}</span></div>` +
+      grams.map(g => `<button class="kn-hit" type="button" data-t="grammar" data-k="${escAttr(g.key)}">
+        <span class="kn-hit-t">${esc(g.title)}</span>
+        <span class="kn-hit-s">${esc(g.sub || '')}</span>
+      </button>`).join('') + '</div>';
+  }
+  box.innerHTML = html;
+  box.querySelectorAll('.kn-hit').forEach(el => {
+    el.onclick = () => knOpenNode(el.dataset.t, el.dataset.k);
+  });
+}
+
+async function knOpenLesson(id) {
+  try {
+    LESSON = await api('/lessons/' + id);
+    VIEW = 'material';
+    CUR_MAT = 0;
+    go('learn');
+    renderLearn();
+  } catch (e) {
+    toast('课次打开失败：' + e.message);
+  }
+}
+
+async function knOpenNode(type, key, opts = {}) {
+  const box = $('kn-node');
+  box.innerHTML = '<div class="card"><p class="hint">加载知识点…</p></div>';
+  try {
+    const d = await api('/knowledge/node?type=' + encodeURIComponent(type) + '&key=' + encodeURIComponent(key));
+    if (opts.push && KN_CURRENT) KN_STACK.push(KN_CURRENT);
+    else if (!opts.back) KN_STACK = [];
+    KN_CURRENT = { type: d.type, key: d.key };
+    knRenderNode(d);
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    box.innerHTML = `<div class="card"><p class="err" style="display:block">加载失败：${esc(e.message)}</p></div>`;
+  }
+}
+
+function knBackNode() {
+  const prev = KN_STACK.pop();
+  if (!prev) return;
+  knOpenNode(prev.type, prev.key, { back: true });
+}
+
+function knVideoRow(v) {
+  return `<button class="kn-app" type="button" data-ep="${escAttr(v.episode_id)}" data-seq="${v.seq}">
+    <span class="kn-app-k">${esc(v.title || '')} · 第 ${v.seq} 句</span>
+    <span class="kn-app-jp">${esc(v.text || '')}</span>
+    <span class="kn-app-zh">${esc(v.translation || '')}</span>
+  </button>`;
+}
+
+function knRenderNode(d) {
+  const isWord = d.type === 'word';
+  const origin = d.origin || (isWord ? wordOriginOf(d.title, d.reading) : null);
+  const titleHTML = isWord ? (rubyWordHTML(d.title, d.reading) || esc(d.title)) : esc(d.title);
+  let html = `<div class="card kn-nodecard">
+    <div class="card-head"><h2>${titleHTML}</h2><span class="status-chip">${isWord ? '词' : '语法'}</span></div>`;
+  if (isWord) {
+    html += `<div class="kn-mean">${esc(d.meaning || '')} ${origin ? `<span class="word-origin">${esc(wordOriginLabel(origin))}</span>` : ''}</div>`;
+    if (d.pos) html += `<div class="kn-pos">${esc(d.pos)}</div>`;
+  } else {
+    if (d.formation) html += `<div class="kn-mean">${esc(d.formation)}</div>`;
+    if (d.body) html += `<p class="kn-body">${esc(d.body)}</p>`;
+    if (d.book || d.lesson_no) html += `<div class="kn-pos">${esc(d.book || '')}${d.lesson_no ? ' · 第 ' + d.lesson_no + ' 课' : ''}</div>`;
+  }
+  html += `<div class="kn-actions">`;
+  if (KN_STACK.length) html += `<button class="btn ghost" type="button" id="kn-backnode">← 上一个知识点</button>`;
+  if (isWord) html += `<button class="btn ghost" type="button" id="kn-speak">${SVG_SPEAK} 发音</button>`;
+  html += `<button class="btn ghost" type="button" id="kn-backsearch">回到搜索结果</button></div></div>`;
+
+  html += `<div class="card kn-rel">
+    <div class="card-head"><h2>关联知识点</h2><span class="status-chip" id="kn-rel-state">AI</span></div>
+    <div id="kn-rel-body"><p class="hint">正在寻找关联…</p></div>
+  </div>`;
+
+  const videos = d.videos || [];
+  const dirs = d.dirs || [];
+  const lessons = d.lessons || [];
+  const examples = d.examples || [];
+  if (videos.length) {
+    html += `<div class="card kn-apps"><div class="card-head"><h2>出现于影视本</h2><span class="status-chip">${videos.length}</span></div>
+      <div class="kn-app-list">${videos.map(knVideoRow).join('')}</div></div>`;
+  }
+  if (dirs.length) {
+    html += `<div class="card kn-apps"><div class="card-head"><h2>收录于生词本</h2><span class="status-chip">${dirs.length}</span></div>
+      <div class="kn-app-list">${dirs.map(x => `<div class="kn-app static"><span class="kn-app-k">${esc(x.notebook)}</span><span class="kn-app-jp">${esc(x.dir)}</span></div>`).join('')}</div></div>`;
+  }
+  if (lessons.length) {
+    html += `<div class="card kn-apps"><div class="card-head"><h2>出现于课次</h2><span class="status-chip">${lessons.length}</span></div>
+      <div class="kn-app-list">${lessons.map(x => `<button class="kn-app" type="button" data-lesson="${escAttr(x.id)}">
+        <span class="kn-app-k">${esc(x.date)}</span><span class="kn-app-jp">打开当天课程</span>
+      </button>`).join('')}</div></div>`;
+  }
+  if (examples.length) {
+    html += `<div class="card kn-apps"><div class="card-head"><h2>${isWord ? '语法例句' : '例句'}</h2><span class="status-chip">${examples.length}</span></div>
+      <div class="kn-app-list">${examples.map(x => `<button class="kn-app" type="button" data-pattern="${escAttr(x.pattern || '')}">
+        <span class="kn-app-k">${esc(x.pattern || '')}${x.book ? ' · ' + esc(x.book) : ''}${x.lesson_no ? ' 第 ' + x.lesson_no + ' 课' : ''}</span>
+        <span class="kn-app-jp">${esc(x.text || '')}</span>
+        <span class="kn-app-zh">${esc(x.translation || '')}</span>
+      </button>`).join('')}</div></div>`;
+  }
+  if (!videos.length && !dirs.length && !lessons.length && !examples.length) {
+    html += `<div class="card"><div class="empty-state"><b>暂时没有出现记录</b><p>这个词/语法还没有进入已学课次或影视本。</p></div></div>`;
+  }
+  const box = $('kn-node');
+  box.innerHTML = html;
+  const speak = $('kn-speak');
+  if (speak) speak.onclick = e => { e.stopPropagation(); dictSpeak(d.title, d.reading && d.reading !== d.title ? d.reading : '', speak); };
+  $('kn-backsearch').onclick = () => { $('kn-results').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const backNode = $('kn-backnode');
+  if (backNode) backNode.onclick = knBackNode;
+  box.querySelectorAll('.kn-app[data-ep]').forEach(el => {
+    el.onclick = () => vbookOpenFeed(el.dataset.ep, parseInt(el.dataset.seq, 10));
+  });
+  box.querySelectorAll('.kn-app[data-lesson]').forEach(el => {
+    el.onclick = () => knOpenLesson(el.dataset.lesson);
+  });
+  box.querySelectorAll('.kn-app[data-pattern]').forEach(el => {
+    const p = el.dataset.pattern;
+    if (p) el.onclick = () => knOpenNode('grammar', p, { push: true });
+  });
+  knLoadRelations(d.type, d.key);
+}
+
+// AI 关联：打开知识点时按需生成，缓存后秒开；可隐藏不准确项。
+async function knLoadRelations(type, key) {
+  const seq = ++KN_REL_SEQ;
+  const body = $('kn-rel-body');
+  if (!body) return;
+  body.innerHTML = '<p class="hint">正在寻找关联…</p>';
+  const state = $('kn-rel-state');
+  if (state) state.textContent = 'AI 生成中';
+  try {
+    const r = await api('/knowledge/relations?type=' + encodeURIComponent(type) + '&key=' + encodeURIComponent(key));
+    if (seq !== KN_REL_SEQ) return;
+    knRenderRelations(r);
+  } catch (e) {
+    if (seq !== KN_REL_SEQ) return;
+    body.innerHTML = `<p class="err" style="display:block">关联生成失败：${esc(e.message)}</p>
+      <button class="btn ghost" type="button" id="kn-rel-retry">重试</button>`;
+    if (state) state.textContent = 'AI 失败';
+    const retry = $('kn-rel-retry');
+    if (retry) retry.onclick = () => knLoadRelations(type, key);
+  }
+}
+
+function knRelTargetHTML(t) {
+  if (!t) return '';
+  const ext = t.dict_entry_id ? ' <span class="kn-rel-ext">词典</span>' : '';
+  if (t.type === 'word') {
+    const rd = t.reading && t.reading !== t.title ? `（${esc(t.reading)}）` : '';
+    const origin = t.origin ? ` <span class="word-origin">${esc(wordOriginLabel(t.origin))}</span>` : '';
+    return `${esc(t.title)}${rd}${origin}${ext}${t.meaning ? `<span class="kn-rel-mean">${esc(t.meaning)}</span>` : ''}`;
+  }
+  return `${esc(t.title)}${ext}${t.meaning ? `<span class="kn-rel-mean">${esc(t.meaning)}</span>` : ''}`;
+}
+
+function knRenderRelations(r) {
+  const body = $('kn-rel-body');
+  const state = $('kn-rel-state');
+  if (!body) return;
+  const items = r.items || [];
+  if (state) state.textContent = r.cached ? 'AI 缓存' : 'AI 生成';
+  if (!items.length) {
+    body.innerHTML = '<p class="hint">AI 暂时没有找到可靠的关联知识点。</p>';
+    return;
+  }
+  body.innerHTML = items.map(it => {
+    const ev = it.evidence || null;
+    const ex = ev && ev.jp ? `<div class="kn-rel-ex"><span class="kn-ex-k">${ev.source === 'llm' ? 'AI 例句' : '例句'}</span>${esc(ev.jp)}${ev.zh ? `<div class="kn-ex-zh">${esc(ev.zh)}</div>` : ''}</div>` : '';
+    return `<div class="kn-relrow" data-id="${escAttr(it.id)}">
+      <div class="kn-relhead">
+        <span class="kn-rel-tag">${esc(it.label || it.rel)}</span>
+        <button class="kn-rel-target" type="button" data-t="${escAttr(it.target.type)}" data-k="${escAttr(it.target.key)}" data-dict="${it.target.dict_entry_id || ''}" data-title="${escAttr(it.target.title || '')}" data-read="${escAttr(it.target.reading || '')}">${knRelTargetHTML(it.target)}</button>
+      </div>
+      <div class="kn-rel-reason">${esc(it.reason || '')}</div>
+      ${ex}
+      <button class="kn-rel-hide" type="button" data-id="${escAttr(it.id)}">不准确，隐藏</button>
+    </div>`;
+  }).join('') + '<p class="hint">点关联目标继续展开；不准确的可隐藏，之后不再出现。</p>';
+
+  body.querySelectorAll('.kn-rel-target').forEach(el => {
+    el.onclick = () => {
+      if (el.dataset.dict) {
+        dictLookupWord(el.dataset.title, el.dataset.read || el.dataset.title);
+        return;
+      }
+      knOpenNode(el.dataset.t, el.dataset.k, { push: true });
+    };
+  });
+  body.querySelectorAll('.kn-rel-hide').forEach(el => {
+    el.onclick = async e => {
+      e.stopPropagation();
+      const id = el.dataset.id;
+      el.disabled = true;
+      try {
+        await api('/knowledge/relations/hide', { method: 'POST', body: JSON.stringify({ id }) });
+        const row = el.closest('.kn-relrow');
+        if (row) row.remove();
+        if (!body.querySelector('.kn-relrow')) body.innerHTML = '<p class="hint">已隐藏这条关联。</p>';
+      } catch (err) {
+        el.disabled = false;
+        toast('隐藏失败：' + err.message);
+      }
+    };
+  });
+}
+
 // ===== 影视本 =====
 const VBOOK = {
   series: [], episodes: [], ep: null, items: [], cur: -1, muted: false,
@@ -10788,6 +11103,7 @@ async function vbookOpenFeed(epId, seq) {
     document.body.classList.toggle('vb-hint-off', localStorage.getItem('ts_vb_hint_off') === '1');
     $('vbfeed-bar-fill').style.width = '0%';
     $('vbfeed').hidden = false;
+    vbookSearchClear(true);
     if ($('vbsa') && !$('vbsa').hidden) vbookHideSentenceAnalysis(true);
     document.body.classList.add('vbfeed-on');
     sc.scrollTop = 0;
@@ -10825,6 +11141,91 @@ async function vbookOpenFeed(epId, seq) {
   }
 }
 
+// 影视本搜词：在当前集里按词面/读音/释义/外语原形匹配句子，点结果跳到对应卡。
+let VBQ_TIMER = 0;
+function vbookSearchMatches(q) {
+  const ql = q.toLowerCase();
+  const qh = vbookHira(q);
+  const out = [];
+  VBOOK.items.forEach((s, i) => {
+    let score = 99, hit = '';
+    for (const w of (s.words || [])) {
+      const fields = [w.word, w.surface, w.reading, w.meaning].filter(Boolean);
+      const o = wordOriginOf(w.word || w.surface, w.reading);
+      if (o && o.origin) fields.push(o.origin);
+      for (const f of fields) {
+        const fl = String(f).toLowerCase();
+        const fh = vbookHira(fl);
+        if (fl === ql || (qh && fh === qh)) {
+          score = 0; hit = w.word || w.surface || String(f);
+        } else if (score > 1 && fl.startsWith(ql)) {
+          score = 1; hit = w.word || w.surface || String(f);
+        } else if (score > 2 && fl.includes(ql)) {
+          score = 2; hit = w.word || w.surface || String(f);
+        }
+      }
+    }
+    if (score === 99 && String(s.text || '').toLowerCase().includes(ql)) score = 3;
+    if (score < 99) out.push({ i, s, score, hit });
+  });
+  out.sort((a, b) => a.score - b.score || a.s.seq - b.s.seq);
+  return out.slice(0, 20);
+}
+
+function vbookSearchRender() {
+  const q = $('vbfeed-search-q').value.trim();
+  const res = $('vbfeed-search-res');
+  $('vbfeed-search-clear').hidden = !q;
+  if (!q) { res.hidden = true; res.innerHTML = ''; return; }
+  const list = vbookSearchMatches(q);
+  if (!list.length) {
+    res.innerHTML = `<div class="vbfeed-qempty">本集没有找到「${esc(q)}」</div>`;
+    res.hidden = false;
+    return;
+  }
+  res.innerHTML = list.map(x => `<button class="vbfeed-qhit" type="button" data-i="${x.i}">
+    <span class="vbfeed-qhit-k">第 ${x.s.seq} 句 · ${vbookFmt(x.s.start_ms)}</span>
+    <span class="vbfeed-qhit-jp">${esc(x.s.text || '')}</span>
+    <span class="vbfeed-qhit-zh">${esc(x.s.translation || '')}</span>
+    ${x.hit ? `<span class="vbfeed-qhit-w">命中：${esc(x.hit)}</span>` : ''}
+  </button>`).join('');
+  res.hidden = false;
+  res.querySelectorAll('.vbfeed-qhit').forEach(el => {
+    el.onclick = () => vbookSearchJump(parseInt(el.dataset.i, 10));
+  });
+}
+
+function vbookSearchJump(i) {
+  const sc = $('vbfeed-scroll');
+  const card = sc.querySelector('.vbcard[data-i="' + i + '"]');
+  if (!card) return;
+  $('vbfeed-search-res').hidden = true;
+  $('vbfeed-search-q').blur();
+  VBOOK.animating = true;
+  sc.classList.add('nosnap');
+  const done = () => {
+    sc.classList.remove('nosnap');
+    VBOOK.animating = false;
+    vbookActivate(i);
+  };
+  if (vbookReducedMotion()) {
+    sc.scrollTop = vbookCardOffset(card, sc);
+    done();
+  } else {
+    vbookTweenScroll(vbookCardOffset(card, sc), 280, done);
+  }
+}
+
+function vbookSearchClear(blur) {
+  const q = $('vbfeed-search-q');
+  if (q) q.value = '';
+  const res = $('vbfeed-search-res');
+  if (res) { res.hidden = true; res.innerHTML = ''; }
+  const c = $('vbfeed-search-clear');
+  if (c) c.hidden = true;
+  if (blur && q && document.activeElement === q) q.blur();
+}
+
 function vbookActivate(i) {
   if (i < 0 || i >= VBOOK.items.length) return;
   VBOOK.cur = i;
@@ -10856,6 +11257,7 @@ function vbookHideFeed() {
   VBOOK.drag = null;
   VBOOK.dragging = false;
   VBOOK.animating = false;
+  vbookSearchClear(true);
   if ($('vbsa') && !$('vbsa').hidden) vbookHideSentenceAnalysis(true);
   const sc = $('vbfeed-scroll');
   if (sc) {
@@ -11128,7 +11530,7 @@ function vbookOpenSentenceAnalysis() {
       const phrasesHTML = matched.length ? `<div class="vbsa-wph-title">常用搭配</div>${matched.map(({ p, pi }) => `<div class="vbsa-phrase"><div class="vbsa-ph-main"><div class="vbsa-ph-jp">${rubyHTML(p.ruby_tokens, 'plain') || esc(p.jp)}</div><div class="vbsa-ph-zh">${esc(p.zh || '')}</div></div><button class="vbsa-pspk" type="button" data-wi="${wi}" data-pi="${pi}" title="播放短语" aria-label="播放短语">${SVG_SPEAK}</button></div>`).join('')}` : '';
       const phHTML = canExpand ? `<div class="vbsa-wphrases" hidden>${formHTML}${phrasesHTML}</div>` : '';
       const assocBtn = `<button class="vbsa-assoc" type="button" data-wi="${wi}" title="联想近义词、反义词、关联词" aria-label="联想"><span class="ic">${SVG_BULB}</span><span class="tx">联想</span></button>`;
-      return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}${canExpand ? ' expandable' : ''}" data-wi="${wi}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<div class="vbsa-wacts">${assocBtn}${chev}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${varNote}</div>${phHTML}</div>`;
+      return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}${canExpand ? ' expandable' : ''}" data-wi="${wi}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<div class="vbsa-wacts">${assocBtn}${chev}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${wordOriginHTML(w.word, w.reading)}${varNote}</div>${phHTML}</div>`;
     }).join('');
   } else {
     html += '<p class="hint">本句没有需要单独记的生词。</p>';
@@ -11444,7 +11846,7 @@ function vbookRenderWords() {
       <span class="vb-wrank">${i + 1}</span>
       <div class="vb-wmain">
         <div class="vb-wtop"><span class="vb-word" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vb-reading">${esc(rd)}</span>` : ''}<span class="vb-pos">${esc(w.pos)}</span><span class="vb-cnt">×${w.count}</span></div>
-        <div class="vb-meaning">${esc(w.meaning)}</div>
+        <div class="vb-meaning">${esc(w.meaning)} ${wordOriginHTML(w.word, w.reading)}</div>
         ${ex ? `<a class="vb-ex" data-seq="${w.first_seq}">第 ${w.first_seq} 句 · ${esc(ex.text)}</a>` : ''}
       </div>
     </div>`;
@@ -11466,6 +11868,7 @@ function vbookRenderGrammar() {
 }
 
 $('home-vb-btn').onclick = () => vbookGo();
+$('home-kn-btn').onclick = goKnowledge;
 $('vbfeed-close').onclick = vbookHideFeed;
 $('vbfeed-sound').onclick = () => {
   VBOOK.muted = !VBOOK.muted;
@@ -11475,6 +11878,24 @@ $('vbfeed-sound').onclick = () => {
   if (v) { v.muted = VBOOK.muted; if (!VBOOK.muted) v.play().catch(() => {}); }
 };
 $('vbfeed-ana').onclick = vbookOpenSentenceAnalysis;
+$('vbfeed-search-q').oninput = () => {
+  clearTimeout(VBQ_TIMER);
+  VBQ_TIMER = setTimeout(vbookSearchRender, 120);
+};
+$('vbfeed-search-q').onkeydown = e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    vbookSearchRender();
+    const first = document.querySelector('#vbfeed-search-res .vbfeed-qhit');
+    if (first) first.click();
+  } else if (e.key === 'Escape') {
+    vbookSearchClear(false);
+  }
+};
+$('vbfeed-search-clear').onclick = () => {
+  vbookSearchClear(false);
+  $('vbfeed-search-q').focus();
+};
 $('vbfeed-ask').onclick = () => { const s = VBOOK.items[VBOOK.cur]; if (s) vbookAsk(s); };
 $('vbfeed-speed').onclick = vbookCycleSpeed;
 $('vbfeed-zh').onclick = vbookToggleZh;

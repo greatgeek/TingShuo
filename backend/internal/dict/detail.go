@@ -38,6 +38,53 @@ type zhSense struct {
 	Zh  zhList `json:"zh"`
 }
 
+type dictOrigin struct {
+	Surface   string `json:"surface"`
+	Reading   string `json:"reading"`
+	Lang      string `json:"lang"`
+	LangLabel string `json:"lang_label"`
+	Origin    string `json:"origin"`
+	Kind      string `json:"kind"`
+	Note      string `json:"note"`
+}
+
+// lookupOrigin 按词形/读音查片假名外来语原形；查不到返回 nil。
+func (h *Handler) lookupOrigin(ctx context.Context, forms []Form, readings []string) *dictOrigin {
+	seen := map[string]bool{}
+	cands := []string{}
+	add := func(s string) {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			cands = append(cands, s)
+		}
+	}
+	for _, f := range forms {
+		add(f.Text)
+	}
+	for _, r := range readings {
+		add(r)
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	pref := ""
+	if len(readings) > 0 {
+		pref = readings[0]
+	}
+	var o dictOrigin
+	err := h.pool.QueryRow(ctx, `
+		SELECT surface, reading, lang, lang_label, origin, kind, note
+		FROM word_origin
+		WHERE surface = ANY($1)
+		ORDER BY (reading = $2) DESC, (reading = '') DESC
+		LIMIT 1`, cands, pref).
+		Scan(&o.Surface, &o.Reading, &o.Lang, &o.LangLabel, &o.Origin, &o.Kind, &o.Note)
+	if err != nil {
+		return nil
+	}
+	return &o
+}
+
 // zhList 容忍模型把 zh 输出成单个字符串而不是数组（预翻批次曾因此整批解析失败）
 type zhList []string
 
@@ -158,6 +205,7 @@ func (h *Handler) Entry(w http.ResponseWriter, r *http.Request) {
 		"pos":      item.Pos,
 		"glosses":  item.Glosses,
 		"zh":       zh,
+		"origin":   h.lookupOrigin(ctx, item.Forms, item.Readings),
 		"cached":   cached,
 		"gen":      gen,
 	})
@@ -179,7 +227,8 @@ func (h *Handler) Fallback(w http.ResponseWriter, r *http.Request) {
 		var c fallbackPayload
 		if json.Unmarshal(cachedRaw, &c) == nil {
 			httpx.WriteJSON(w, http.StatusOK, map[string]any{
-				"q": q, "valid": true, "surface": q, "reading": c.Reading, "zh": c.Zh, "cached": true,
+				"q": q, "valid": true, "surface": q, "reading": c.Reading, "zh": c.Zh,
+				"origin": h.lookupOrigin(ctx, []Form{{Text: q}}, []string{c.Reading}), "cached": true,
 			})
 			return
 		}
@@ -252,7 +301,8 @@ func (h *Handler) Fallback(w http.ResponseWriter, r *http.Request) {
 		q, payload, os.Getenv("LLM_MODEL"))
 
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"q": q, "valid": true, "surface": q, "reading": reading, "zh": c, "cached": false,
+		"q": q, "valid": true, "surface": q, "reading": reading, "zh": c,
+		"origin": h.lookupOrigin(ctx, []Form{{Text: q}}, []string{reading}), "cached": false,
 	})
 }
 
