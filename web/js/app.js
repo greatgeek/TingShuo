@@ -11095,6 +11095,7 @@ function vbookOpenSentenceAnalysis() {
   if (maskEl) { maskEl.style.transition = ''; maskEl.style.opacity = ''; }
   const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + VBOOK.cur + '"]');
   const v = card && card.querySelector('video');
+  if (v) v.loop = false;
   VBOOK.pausedBySheet = !!(v && !v.paused);
   if (v && !v.paused) { try { v.pause(); } catch (e) {} }
   $('vbsa-title').textContent = '第 ' + s.seq + ' 句 · 本句生词与语法';
@@ -11240,11 +11241,12 @@ function vbookHideSentenceAnalysis(silent) {
   const mask = $('vbsa-mask');
   if (mask) { mask.style.transition = ''; mask.style.opacity = ''; }
   $('vbsa').hidden = true;
+  const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + VBOOK.cur + '"]');
+  const v = card && card.querySelector('video');
+  if (v) v.loop = true;
   const resume = !silent && VBOOK.pausedBySheet;
   VBOOK.pausedBySheet = false;
   if (!resume || $('vbfeed').hidden) return;
-  const card = document.querySelector('#vbfeed-scroll .vbcard[data-i="' + VBOOK.cur + '"]');
-  const v = card && card.querySelector('video');
   if (v && v.paused) { v.muted = VBOOK.muted; v.play().catch(() => {}); }
 }
 
