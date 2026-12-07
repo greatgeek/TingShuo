@@ -124,7 +124,7 @@ func (c *Client) requestKeys() []string {
 
 func (c *Client) markQuota() {
 	c.quotaMu.Lock()
-	c.quotaUntil = time.Now().Add(10 * time.Minute)
+	c.quotaUntil = time.Now().Add(5 * time.Minute)
 	c.quotaMu.Unlock()
 }
 

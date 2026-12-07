@@ -111,6 +111,73 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// GetVideo GET /videobooks/words/association：影视本生词联想，按词缓存，
+// 不要求该词已收进生词库；参数 surface/reading/pos/meaning。
+func (h *Handler) GetVideo(w http.ResponseWriter, r *http.Request) {
+	userID := auth.FromContext(r.Context())
+	q := r.URL.Query()
+	surface := strings.TrimSpace(q.Get("surface"))
+	reading := strings.TrimSpace(q.Get("reading"))
+	pos := strings.TrimSpace(q.Get("pos"))
+	meaning := strings.TrimSpace(q.Get("meaning"))
+	if surface == "" || runeLen(surface) > 40 || !hasJapanese(surface) {
+		httpx.Err(w, httpx.BadRequest("BAD_REQUEST", "缺少有效的日语词"))
+		return
+	}
+	if runeLen(meaning) > 120 {
+		meaning = string([]rune(meaning)[:120])
+	}
+	key := surface + "\x1f" + reading
+
+	var raw []byte
+	if err := h.pool.QueryRow(r.Context(),
+		`SELECT payload FROM video_word_association WHERE word_key = $1`, key).Scan(&raw); err == nil {
+		var g assocGroups
+		if json.Unmarshal(raw, &g) == nil {
+			if g.Synonyms == nil { g.Synonyms = []assocItem{} }
+			if g.Antonyms == nil { g.Antonyms = []assocItem{} }
+			if g.Related == nil { g.Related = []assocItem{} }
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"surface": surface, "groups": g, "cached": true,
+			})
+			return
+		}
+	}
+
+	if os.Getenv("LLM_API_KEY") == "" || os.Getenv("LLM_BASE_URL") == "" {
+		httpx.Err(w, httpx.NewError(http.StatusServiceUnavailable, "LLM_UNAVAILABLE", "联想服务未配置"))
+		return
+	}
+	if !assocLim.Allow(userID) || !assocDaily.Allow(userID) {
+		httpx.Err(w, httpx.NewError(http.StatusTooManyRequests, "QUOTA", "联想请求过于频繁，请稍后再试（每日上限 150 次）"))
+		return
+	}
+
+	start := time.Now()
+	g, pt, ct, err := h.fetch(r.Context(), surface, reading, pos, meaning)
+	if err != nil {
+		httpx.Err(w, httpx.BadGateway("联想生成失败: "+err.Error()))
+		return
+	}
+	if b, err := json.Marshal(g); err == nil {
+		_, _ = h.pool.Exec(r.Context(), `
+			INSERT INTO video_word_association (word_key, payload, model)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (word_key) DO UPDATE
+			  SET payload = EXCLUDED.payload, model = EXCLUDED.model, created_at = now()`,
+			key, b, os.Getenv("LLM_MODEL"))
+	}
+	_, _ = h.pool.Exec(r.Context(), `
+		INSERT INTO llm_call_log (id, user_id, lesson_id, model, prompt_tokens, output_tokens, duration_ms)
+		VALUES ($1, $2, NULL, $3, $4, $5, $6)`,
+		ulid.MustNew(), userID, os.Getenv("LLM_MODEL"),
+		pt, ct, time.Since(start).Milliseconds())
+
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"surface": surface, "groups": g, "cached": false,
+	})
+}
+
 func (h *Handler) loadCache(ctx context.Context, wordID string) (assocGroups, bool) {
 	var raw []byte
 	if err := h.pool.QueryRow(ctx,

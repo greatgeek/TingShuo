@@ -227,6 +227,7 @@ func run() error {
 			sec.Get("/videobooks/episodes/{id}/sentences", vbH.Sentences)
 			sec.Get("/videobooks/episodes/{id}/words", vbH.Words)
 			sec.Get("/videobooks/episodes/{id}/grammar", vbH.Grammar)
+			sec.Get("/videobooks/words/association", assocH.GetVideo)
 
 			gpH := grammar.NewHandler(pool)
 			sec.Get("/grammar/lessons", gpH.Lessons)

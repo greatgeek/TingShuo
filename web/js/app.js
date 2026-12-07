@@ -4349,7 +4349,7 @@ function assocClose() {
 }
 function assocOutside(e) {
   if (!ASSOC_POP) return;
-  if (ASSOC_POP.contains(e.target) || (e.target.closest && e.target.closest('.word-assoc-btn'))) return;
+  if (ASSOC_POP.contains(e.target) || (e.target.closest && e.target.closest('.word-assoc-btn, .vbsa-assoc'))) return;
   assocClose();
 }
 function assocEsc(e) { if (e.key === 'Escape') assocClose(); }
@@ -10268,6 +10268,7 @@ document.addEventListener('click', e => {
             : seg.closest('#rec-lines, #rec-focus') ? 'rec'
               : '';
   if (!host) return;
+  if (host === 'vb' && typeof VBOOK !== 'undefined' && Date.now() < VBOOK.swipeSuppress) { e.stopPropagation(); return; }
   const q = (seg.dataset.q || seg.dataset.s || '').trim();
   if (!q || recIsPunct(q)) return;
   e.stopPropagation();
@@ -10702,6 +10703,7 @@ if (TOKEN) afterLogin(); else { $('userchip').textContent = '未登录'; go('log
 const VBOOK = {
   series: [], episodes: [], ep: null, items: [], cur: -1, muted: false,
   obs: null, anaEp: null, anaTab: 'words', wordsByEp: {}, grammarByEp: {},
+  drag: null, dragging: false, animating: false, tweenRAF: 0, swipeSuppress: 0, wheelLock: 0,
 };
 
 function vbookFmt(ms) {
@@ -10790,6 +10792,7 @@ async function vbookOpenFeed(epId, seq) {
     document.body.classList.add('vbfeed-on');
     sc.scrollTop = 0;
     sc.onclick = (e) => {
+      if (Date.now() < VBOOK.swipeSuppress) return;
       const vid = e.target.closest('.vb-video');
       if (!vid) return;
       const card = vid.closest('.vbcard');
@@ -10801,7 +10804,7 @@ async function vbookOpenFeed(epId, seq) {
     });
     if (VBOOK.obs) VBOOK.obs.disconnect();
     VBOOK.obs = new IntersectionObserver((es) => {
-      if ($('vbfeed').hidden) return;
+      if ($('vbfeed').hidden || VBOOK.dragging || VBOOK.animating) return;
       es.forEach((e) => {
         if (e.isIntersecting && e.intersectionRatio >= 0.6) {
           const i = parseInt(e.target.dataset.i, 10);
@@ -10849,13 +10852,228 @@ function vbookActivate(i) {
 
 function vbookHideFeed() {
   VBOOK.pausedByWsd = false;
+  vbookStopTween();
+  VBOOK.drag = null;
+  VBOOK.dragging = false;
+  VBOOK.animating = false;
   if ($('vbsa') && !$('vbsa').hidden) vbookHideSentenceAnalysis(true);
   const sc = $('vbfeed-scroll');
-  if (sc) sc.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
+  if (sc) {
+    sc.classList.remove('nosnap');
+    sc.style.transition = '';
+    sc.style.transform = '';
+    sc.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
+  }
   $('vbfeed').hidden = true;
   document.body.classList.remove('vbfeed-on');
   if (VBOOK.obs) { VBOOK.obs.disconnect(); VBOOK.obs = null; }
 }
+
+// ===== 影视本竖滑：跟手拖拽 + 距离/速度落定，一次手势最多翻一句 =====
+function vbookFeedEl() { return $('vbfeed-scroll'); }
+function vbookFeedCards() { return vbookFeedEl().querySelectorAll('.vbcard'); }
+function vbookCardOffset(card, sc) {
+  sc = sc || vbookFeedEl();
+  return card.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+}
+function vbookReducedMotion() {
+  return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function vbookStopTween() {
+  if (VBOOK.tweenRAF) { cancelAnimationFrame(VBOOK.tweenRAF); VBOOK.tweenRAF = 0; }
+}
+function vbookTweenScroll(toTop, dur, onDone) {
+  const sc = vbookFeedEl();
+  vbookStopTween();
+  const from = sc.scrollTop;
+  const delta = toTop - from;
+  if (!dur || Math.abs(delta) < 1) {
+    sc.scrollTop = toTop;
+    if (onDone) onDone();
+    return;
+  }
+  const t0 = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / dur);
+    sc.scrollTop = from + delta * (1 - Math.pow(1 - p, 3));
+    if (p < 1) { VBOOK.tweenRAF = requestAnimationFrame(step); }
+    else { VBOOK.tweenRAF = 0; sc.scrollTop = toTop; if (onDone) onDone(); }
+  };
+  VBOOK.tweenRAF = requestAnimationFrame(step);
+}
+function vbookDragVel(d, x, y) {
+  const s = (d.samples || []).concat([{ x, y, t: Date.now() }]);
+  if (s.length < 2) return 0;
+  const last = s[s.length - 1];
+  let first = s[0];
+  for (let i = s.length - 1; i >= 0; i--) {
+    first = s[i];
+    if (last.t - s[i].t >= 100) break;
+  }
+  const dt = Math.max(1, last.t - first.t);
+  return (last.y - first.y) / dt;
+}
+function vbookEndDragVisual() {
+  const sc = vbookFeedEl();
+  sc.style.transition = 'transform .2s ease-out';
+  sc.style.transform = '';
+  setTimeout(() => { sc.style.transition = ''; }, 220);
+}
+function vbookAbortDrag(d) {
+  if (!d) return;
+  VBOOK.dragging = false;
+  VBOOK.animating = false;
+  const sc = vbookFeedEl();
+  vbookEndDragVisual();
+  sc.classList.remove('nosnap');
+  const card = vbookFeedCards()[Math.max(0, VBOOK.cur)];
+  if (card) sc.scrollTop = vbookCardOffset(card, sc);
+}
+(function initVbookSwipe() {
+  const sc = vbookFeedEl();
+  if (!sc) return;
+  sc.addEventListener('touchstart', (e) => {
+    if ($('vbfeed').hidden || !$('vbsa').hidden || e.touches.length !== 1 || VBOOK.items.length < 2) {
+      VBOOK.drag = null;
+      return;
+    }
+    vbookStopTween();
+    VBOOK.animating = false;
+    sc.classList.add('nosnap');
+    sc.style.transition = '';
+    sc.style.transform = '';
+    const t = e.touches[0];
+    VBOOK.drag = {
+      x0: t.clientX, y0: t.clientY, top0: sc.scrollTop, idx0: Math.max(0, VBOOK.cur),
+      axis: '', moved: false, samples: [{ x: t.clientX, y: t.clientY, t: Date.now() }],
+    };
+    VBOOK.dragging = true;
+  }, { passive: true });
+
+  sc.addEventListener('touchmove', (e) => {
+    const d = VBOOK.drag;
+    if (!d || !VBOOK.dragging) return;
+    if (e.touches.length > 1) {
+      VBOOK.drag = null;
+      vbookAbortDrag(d);
+      return;
+    }
+    const t = e.touches[0];
+    const dx = t.clientX - d.x0;
+    const dy = t.clientY - d.y0;
+    if (!d.axis) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+      d.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'x' : 'y';
+      if (d.axis === 'x') { d.moved = true; return; }
+    }
+    if (d.axis !== 'y') return;
+    e.preventDefault();
+    d.moved = true;
+    const now = Date.now();
+    if (!d.samples.length || now - d.samples[d.samples.length - 1].t >= 16) {
+      d.samples.push({ x: t.clientX, y: t.clientY, t: now });
+      if (d.samples.length > 8) d.samples.shift();
+    }
+    const h = sc.clientHeight || 1;
+    const maxTop = Math.max(0, sc.scrollHeight - h);
+    const lo = Math.max(0, d.top0 - h);
+    const hi = Math.min(maxTop, d.top0 + h);
+    let want = d.top0 - dy;
+    if (want < lo) want = lo - (lo - want) * 0.18;
+    if (want > hi) want = hi + (want - hi) * 0.18;
+    let rb = 0;
+    if (want < 0) rb = dy - d.top0;
+    else if (want > maxTop) rb = -(d.top0 - dy - maxTop);
+    sc.scrollTop = Math.min(maxTop, Math.max(0, want));
+    sc.style.transform = rb ? `translate3d(0, ${Math.max(-70, Math.min(70, rb * 0.3))}px, 0)` : '';
+  }, { passive: false });
+
+  const finish = (e) => {
+    const d = VBOOK.drag;
+    VBOOK.drag = null;
+    if (!d) return;
+    if (d.moved) VBOOK.swipeSuppress = Date.now() + 400;
+    const sc2 = vbookFeedEl();
+    if (!d.axis || d.axis === 'x') {
+      VBOOK.dragging = false;
+      sc2.classList.remove('nosnap');
+      vbookEndDragVisual();
+      const card = vbookFeedCards()[Math.max(0, VBOOK.cur)];
+      if (card) {
+        const off = vbookCardOffset(card, sc2);
+        if (Math.abs(sc2.scrollTop - off) > 1) sc2.scrollTop = off;
+      }
+      return;
+    }
+    const t = e.changedTouches && e.changedTouches[0];
+    if (!t) { vbookAbortDrag(d); return; }
+    const dy = t.clientY - d.y0;
+    const h = sc2.clientHeight || 1;
+    const dist = Math.abs(dy);
+    const v = vbookDragVel(d, t.clientX, t.clientY);
+    const commit = dist >= h * 0.16 || (Math.abs(v) >= 0.35 && dist >= 18);
+    const dir = dy < 0 ? 1 : -1;
+    let target = d.idx0 + (commit ? dir : 0);
+    target = Math.max(0, Math.min(VBOOK.items.length - 1, target));
+    VBOOK.dragging = false;
+    VBOOK.animating = true;
+    vbookEndDragVisual();
+    const card = vbookFeedCards()[target];
+    if (!card) { VBOOK.animating = false; sc2.classList.remove('nosnap'); return; }
+    if (vbookReducedMotion()) {
+      sc2.scrollTop = vbookCardOffset(card, sc2);
+      sc2.classList.remove('nosnap');
+      VBOOK.animating = false;
+      if (target !== d.idx0) vbookActivate(target);
+      return;
+    }
+    vbookTweenScroll(vbookCardOffset(card, sc2), commit ? 280 : 210, () => {
+      VBOOK.animating = false;
+      sc2.classList.remove('nosnap');
+      if (target !== d.idx0) vbookActivate(target);
+    });
+  };
+  sc.addEventListener('touchend', finish, { passive: true });
+  sc.addEventListener('touchcancel', (e) => {
+    const d = VBOOK.drag;
+    VBOOK.drag = null;
+    vbookAbortDrag(d);
+  }, { passive: true });
+
+  // 桌面滚轮/触控板：一次滚动手势最多翻一句
+  sc.addEventListener('wheel', (e) => {
+    if ($('vbfeed').hidden || !$('vbsa').hidden) return;
+    if (Math.abs(e.deltaY) < Math.abs(e.deltaX) || Math.abs(e.deltaY) < 6) return;
+    e.preventDefault();
+    if (VBOOK.dragging || VBOOK.animating || Date.now() < VBOOK.wheelLock) return;
+    VBOOK.wheelLock = Date.now() + 650;
+    const target = Math.max(0, Math.min(VBOOK.items.length - 1, Math.max(0, VBOOK.cur) + (e.deltaY > 0 ? 1 : -1)));
+    if (target === VBOOK.cur) return;
+    const card = vbookFeedCards()[target];
+    if (!card) return;
+    VBOOK.animating = true;
+    sc.classList.add('nosnap');
+    vbookTweenScroll(vbookCardOffset(card, sc), 260, () => {
+      VBOOK.animating = false;
+      sc.classList.remove('nosnap');
+      vbookActivate(target);
+    });
+  }, { passive: false });
+})();
+
+// 地址栏伸缩/旋转后把当前卡复位，避免停在两张卡中间
+let vbookVPTimer = 0;
+addEventListener('resize', () => {
+  if ($('vbfeed').hidden) return;
+  clearTimeout(vbookVPTimer);
+  vbookVPTimer = setTimeout(() => {
+    vbookVPTimer = 0;
+    if (VBOOK.dragging || VBOOK.animating) return;
+    const sc = vbookFeedEl();
+    const card = vbookFeedCards()[Math.max(0, VBOOK.cur)];
+    if (card) sc.scrollTop = vbookCardOffset(card, sc);
+  }, 180);
+});
 
 function vbookToggleWordPhrases(row) {
   if (!row) return;
@@ -10889,7 +11107,7 @@ function vbookOpenSentenceAnalysis() {
   if (ai) {
     html += '<div class="vbsa-sec" id="vbsa-sec-ai">AI 整句解析</div>';
     html += '<div class="vbsa-ai">';
-    html += `<div class="vbsa-ai-chunks">${ai.chunks.map((c, ci) => `<div class="vbsa-ai-chunk"><span class="vbsa-ai-cj">${esc(c.jp)}</span><span class="vbsa-ai-cr">${esc(c.role || '')}</span><button class="vbsa-ai-cspk" type="button" data-ci="${ci}" title="播放这个成份" aria-label="播放这个成份">${SVG_SPEAK}</button><div class="vbsa-ai-cz">${esc(c.zh || '')}</div></div>`).join('')}</div>`;
+    html += `<div class="vbsa-ai-chunks">${ai.chunks.map((c, ci) => `<div class="vbsa-ai-chunk"><span class="vbsa-ai-cj">${rubyHTML(c.ruby_tokens, 'plain') || esc(c.jp)}</span><span class="vbsa-ai-cr">${esc(c.role || '')}</span><button class="vbsa-ai-cspk" type="button" data-ci="${ci}" title="播放这个成份" aria-label="播放这个成份">${SVG_SPEAK}</button><div class="vbsa-ai-cz">${esc(c.zh || '')}</div></div>`).join('')}</div>`;
     if (ai.structure) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">骨架</span><div>${esc(ai.structure)}</div></div>`;
     if (ai.grammar) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">语法</span><div>${esc(ai.grammar)}</div></div>`;
     if (ai.literal) html += `<div class="vbsa-ai-row"><span class="vbsa-ai-k">直译</span><div>${esc(ai.literal)}</div></div>`;
@@ -10908,7 +11126,8 @@ function vbookOpenSentenceAnalysis() {
       const chev = canExpand ? `<button class="vbsa-wexpand" type="button" title="展开搭配与变形" aria-label="展开搭配与变形" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>` : '';
       const phrasesHTML = matched.length ? `<div class="vbsa-wph-title">常用搭配</div>${matched.map(({ p, pi }) => `<div class="vbsa-phrase"><div class="vbsa-ph-main"><div class="vbsa-ph-jp">${rubyHTML(p.ruby_tokens, 'plain') || esc(p.jp)}</div><div class="vbsa-ph-zh">${esc(p.zh || '')}</div></div><button class="vbsa-pspk" type="button" data-wi="${wi}" data-pi="${pi}" title="播放短语" aria-label="播放短语">${SVG_SPEAK}</button></div>`).join('')}` : '';
       const phHTML = canExpand ? `<div class="vbsa-wphrases" hidden>${formHTML}${phrasesHTML}</div>` : '';
-      return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}${canExpand ? ' expandable' : ''}" data-wi="${wi}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<div class="vbsa-wacts">${chev}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${varNote}</div>${phHTML}</div>`;
+      const assocBtn = `<button class="vbsa-assoc" type="button" data-wi="${wi}" title="联想近义词、反义词、关联词" aria-label="联想"><span class="ic">${SVG_BULB}</span><span class="tx">联想</span></button>`;
+      return `<div class="vbsa-wrow${w.in_notebook ? ' known' : ''}${canExpand ? ' expandable' : ''}" data-wi="${wi}"><div class="vbsa-whead"><span class="vbsa-w" data-w="${escAttr(w.word)}">${esc(w.word)}</span>${rd ? `<span class="vbsa-rd">${esc(rd)}</span>` : ''}<span class="vbsa-pos">${esc(w.pos || '')}</span>${w.in_notebook ? '<span class="vbsa-known">已收录</span>' : ''}<div class="vbsa-wacts">${assocBtn}${chev}<button class="vbsa-spk" type="button" title="播放发音" aria-label="播放发音">${SVG_SPEAK}</button></div></div><div class="vbsa-wbody"><span class="vbsa-mean">${esc(w.meaning || '')}</span>${varNote}</div>${phHTML}</div>`;
     }).join('');
   } else {
     html += '<p class="hint">本句没有需要单独记的生词。</p>';
@@ -10924,6 +11143,13 @@ function vbookOpenSentenceAnalysis() {
   }
   $('vbsa-body').innerHTML = html;
   $('vbsa-body').querySelectorAll('.vbsa-w').forEach(el => el.onclick = () => dictLookupWord(el.dataset.w, el.dataset.w));
+  $('vbsa-body').querySelectorAll('.vbsa-assoc').forEach(el => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const w = words[Number(el.dataset.wi)];
+      if (w) vbookAssocOpen(w, el);
+    };
+  });
   const playSentence = () => {
     VBOOK.pausedBySheet = false;
     if (!v) return;
@@ -10949,7 +11175,7 @@ function vbookOpenSentenceAnalysis() {
   });
   $('vbsa-body').querySelectorAll('.vbsa-wrow.expandable').forEach(row => {
     row.addEventListener('click', (e) => {
-      if (e.target.closest('.vbsa-w, .vbsa-spk, .vbsa-wexpand, .vbsa-pspk, .vbsa-wphrases')) return;
+      if (e.target.closest('.vbsa-w, .vbsa-spk, .vbsa-assoc, .vbsa-wexpand, .vbsa-pspk, .vbsa-wphrases')) return;
       vbookToggleWordPhrases(row);
     });
   });
@@ -11008,6 +11234,7 @@ function vbookOpenSentenceAnalysis() {
 
 function vbookHideSentenceAnalysis(silent) {
   if (!$('vbsa') || $('vbsa').hidden) return;
+  assocClose();
   const sheet = $('vbsa').querySelector('.vbsa-sheet');
   if (sheet) { sheet.style.transition = ''; sheet.style.transform = ''; }
   const mask = $('vbsa-mask');
@@ -11025,6 +11252,95 @@ function vbookHintOff() {
   if (document.body.classList.contains('vb-hint-off')) return;
   document.body.classList.add('vb-hint-off');
   try { localStorage.setItem('ts_vb_hint_off', '1'); } catch (e) {}
+}
+
+// 影视本生词联想：复用生词本浮层样式，按词缓存；点联想词直接查词。
+let VB_ASSOC_KEY = null;
+function vbookAssocOpen(w, btn) {
+  const key = (w.word || '') + '|' + (w.reading || '');
+  if (ASSOC_POP && VB_ASSOC_KEY === key) { assocClose(); VB_ASSOC_KEY = null; return; }
+  assocClose();
+  VB_ASSOC_KEY = key;
+  ASSOC_WORD = 'vb:' + key;
+  const pop = document.createElement('div');
+  pop.className = 'assoc-pop vb-assoc';
+  pop._btn = btn;
+  pop.innerHTML = `
+    <div class="assoc-head">
+      <span class="assoc-title"><span class="ic">${SVG_BULB}</span>联想</span>
+      <button class="assoc-x" title="关闭">✕</button>
+    </div>
+    <div class="assoc-sub">${esc(w.surface || w.word)}${w.reading ? '（' + esc(w.reading) + '）' : ''}${w.meaning ? ' · ' + esc(w.meaning) : ''}</div>
+    <div class="assoc-body"></div>`;
+  document.body.appendChild(pop);
+  ASSOC_POP = pop;
+  pop.querySelector('.assoc-x').onclick = (e) => { e.stopPropagation(); assocClose(); };
+  assocPlace(btn);
+  document.addEventListener('click', assocOutside, true);
+  document.addEventListener('keydown', assocEsc, true);
+  window.addEventListener('scroll', assocScroll, true);
+  window.addEventListener('resize', assocClose);
+  vbookAssocLoad(pop, w);
+}
+
+async function vbookAssocLoad(pop, w) {
+  const key = 'vb:' + (w.word || '') + '|' + (w.reading || '');
+  const body = pop.querySelector('.assoc-body');
+  const cached = ASSOC_CACHE.get(key);
+  if (cached) { vbookAssocRender(pop, w, cached); return; }
+  body.innerHTML = '<p class="assoc-hint">正在联想…（首次生成约需十几秒，之后直接读缓存）</p>';
+  try {
+    const qs = new URLSearchParams({
+      surface: w.word || '', reading: w.reading || '',
+      pos: w.pos || '', meaning: w.meaning || '',
+    }).toString();
+    const r = await api('/videobooks/words/association?' + qs);
+    ASSOC_CACHE.set(key, r.groups);
+    if (ASSOC_POP === pop) vbookAssocRender(pop, w, r.groups);
+  } catch (e) {
+    if (ASSOC_POP !== pop) return;
+    body.innerHTML = `<p class="assoc-hint">${esc(e.message || '联想失败，请重试')}</p>
+      <button class="wclip-swap assoc-retry">重试 ↻</button>`;
+    body.querySelector('.assoc-retry').onclick = (ev) => { ev.stopPropagation(); vbookAssocLoad(pop, w); };
+    assocPlace(pop._btn);
+  }
+}
+
+function vbookAssocRender(pop, w, groups) {
+  const body = pop.querySelector('.assoc-body');
+  let html = '';
+  for (const [key, label] of ASSOC_GROUPS) {
+    const list = (groups && groups[key]) || [];
+    if (!list.length) continue;
+    html += `<div class="assoc-group"><div class="assoc-glabel">${label}</div><div class="assoc-chips">`;
+    list.forEach((it, i) => {
+      html += `<div class="assoc-cell">
+        <button class="assoc-chip vb" data-g="${key}" data-i="${i}" title="查词">
+          <span class="aw">${rubyWordHTML(it.surface, it.reading)}</span>
+          <span class="am">${esc(it.meaning || '')}</span>
+        </button>
+        <button class="assoc-say" data-g="${key}" data-i="${i}" title="听发音" aria-label="听发音">${SVG_SPEAK}</button>
+      </div>`;
+    });
+    html += '</div></div>';
+  }
+  body.innerHTML = html || '<p class="assoc-hint">没有找到相关词</p>';
+  body.querySelectorAll('.assoc-chip').forEach(btn => {
+    const it = groups[btn.dataset.g][Number(btn.dataset.i)];
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      assocClose();
+      dictLookupWord(it.surface, it.surface);
+    };
+  });
+  body.querySelectorAll('.assoc-say').forEach(btn => {
+    const it = groups[btn.dataset.g][Number(btn.dataset.i)];
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      sayAudio(it.surface, btn, false, it.reading ? [[it.surface, it.reading]] : null);
+    };
+  });
+  assocPlace(pop._btn);
 }
 function vbookApplyRate() {
   const r = VBOOK.rate || 1;
