@@ -251,10 +251,16 @@ func buildItem(raw rawItem, match string) Item {
 }
 
 type jmSense struct {
-	PartOfSpeech []string `json:"partOfSpeech"`
-	Field        []string `json:"field"`
-	Misc         []string `json:"misc"`
-	Gloss        []struct {
+	PartOfSpeech   []string `json:"partOfSpeech"`
+	Field          []string `json:"field"`
+	Misc           []string `json:"misc"`
+	LanguageSource []struct {
+		Lang  string `json:"lang"`
+		Text  string `json:"text"`
+		Wasei bool   `json:"wasei"`
+	} `json:"languageSource"`
+	Gloss []struct {
+		Lang string `json:"lang"`
 		Text string `json:"text"`
 	} `json:"gloss"`
 }

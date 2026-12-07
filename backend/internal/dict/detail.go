@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,181 @@ type dictOrigin struct {
 	Origin    string `json:"origin"`
 	Kind      string `json:"kind"`
 	Note      string `json:"note"`
+}
+
+var originLangLabels = map[string]string{
+	"eng": "英语", "ger": "德语", "deu": "德语", "fre": "法语", "fra": "法语",
+	"ita": "意大利语", "spa": "西班牙语", "por": "葡萄牙语", "dut": "荷兰语", "nld": "荷兰语",
+	"rus": "俄语", "lat": "拉丁语", "gre": "希腊语", "ell": "希腊语", "ara": "阿拉伯语",
+	"kor": "韩语", "chi": "汉语", "san": "梵语", "hin": "印地语", "tha": "泰语",
+}
+
+func originLangLabel(code string) string {
+	if v, ok := originLangLabels[code]; ok {
+		return v
+	}
+	if code == "" {
+		return ""
+	}
+	return strings.ToUpper(code)
+}
+
+func originHas(list []string, vals ...string) bool {
+	for _, v := range list {
+		for _, want := range vals {
+			if v == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func kanaSurface(forms []Form, readings []string) (string, string) {
+	for _, f := range forms {
+		s := strings.TrimSpace(f.Text)
+		if s == "" {
+			continue
+		}
+		allKata := true
+		for _, r := range s {
+			if !(r >= 0x30A1 && r <= 0x30FA || r == 0x30FC || r == 0x30FB) {
+				allKata = false
+				break
+			}
+		}
+		if allKata {
+			return s, ""
+		}
+	}
+	for _, rd := range readings {
+		allKata := rd != ""
+		for _, r := range rd {
+			if !(r >= 0x30A1 && r <= 0x30FA || r == 0x30FC || r == 0x30FB) {
+				allKata = false
+				break
+			}
+		}
+		if allKata {
+			return rd, rd
+		}
+	}
+	return "", ""
+}
+
+var originParenRe = regexp.MustCompile(`\([^)]*\)`)
+var originGlossRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 '&.\-]*$`)
+
+// originFromSenses 从 JMdict 语源/英文释义按需提取片假名词原形。
+func originFromSenses(surface, reading string, sensesRaw []byte, forms []Form) *dictOrigin {
+	if surface == "" {
+		return nil
+	}
+	var senses []jmSense
+	if json.Unmarshal(sensesRaw, &senses) != nil || len(senses) == 0 {
+		return nil
+	}
+	hasKanji := false
+	for _, f := range forms {
+		for _, r := range f.Text {
+			if r >= 0x4E00 && r <= 0x9FFF {
+				hasKanji = true
+				break
+			}
+		}
+		if hasKanji {
+			break
+		}
+	}
+	nameOnly := true
+	for _, s := range senses {
+		if !originHas(s.Misc, "person name", "given name", "surname", "place name", "organization name") && !originHas(s.PartOfSpeech, "name") {
+			nameOnly = false
+		}
+	}
+	if nameOnly {
+		return nil
+	}
+	best := (*dictOrigin)(nil)
+	bestRank := 99
+	for _, s := range senses {
+		if originHas(s.Misc, "person name", "given name", "surname", "place name", "organization name") || originHas(s.PartOfSpeech, "name") {
+			continue
+		}
+		for _, ls := range s.LanguageSource {
+			txt := strings.TrimSpace(ls.Text)
+			if txt == "" {
+				continue
+			}
+			o := &dictOrigin{
+				Surface: surface, Reading: reading, Lang: ls.Lang, LangLabel: originLangLabel(ls.Lang),
+				Origin: txt, Kind: "loan", Note: "",
+			}
+			rank := 1
+			if ls.Wasei {
+				o.Kind = "wasei"
+				o.Note = "和製英語"
+				rank = 3
+			}
+			if originHas(s.Misc, "abbr") && o.Kind == "loan" {
+				o.Kind = "abbr"
+			}
+			if rank < bestRank {
+				best, bestRank = o, rank
+			}
+		}
+	}
+	if best != nil {
+		return best
+	}
+	if hasKanji {
+		return nil
+	}
+	for _, s := range senses {
+		if originHas(s.Misc, "col", "slang", "on-mim", "chn", "arch", "obs", "derog", "net-sl", "vulg") {
+			continue
+		}
+		okPos := false
+		for _, p := range s.PartOfSpeech {
+			if p == "adv" || p == "aux" {
+				okPos = false
+				break
+			}
+			if p == "n" || p == "ns" || p == "n-suf" || p == "n-pref" || p == "adj-na" {
+				okPos = true
+			}
+		}
+		if !okPos {
+			continue
+		}
+		for _, g := range s.Gloss {
+			txt := strings.TrimSpace(originParenRe.ReplaceAllString(g.Text, ""))
+			if txt == "" || len([]rune(txt)) > 40 || !originGlossRe.MatchString(txt) {
+				continue
+			}
+			o := &dictOrigin{
+				Surface: surface, Reading: reading, Lang: "eng", LangLabel: "英语",
+				Origin: txt, Kind: "loan", Note: "词典英文释义",
+			}
+			if originHas(s.Misc, "abbr") {
+				o.Kind = "abbr"
+			}
+			return o
+		}
+	}
+	return nil
+}
+
+func (h *Handler) saveOrigin(ctx context.Context, o *dictOrigin) {
+	if o == nil || o.Origin == "" {
+		return
+	}
+	key := o.Surface + "\x1f" + o.Reading
+	_, _ = h.pool.Exec(ctx, `
+		INSERT INTO word_origin (word_key, surface, reading, lang, lang_label, origin, kind, source, confidence, note, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,'jmdict-dict',0.9,$8,now())
+		ON CONFLICT (word_key) DO NOTHING`,
+		key, o.Surface, o.Reading, o.Lang, o.LangLabel, o.Origin, o.Kind, o.Note)
 }
 
 // lookupOrigin 按词形/读音查片假名外来语原形；查不到返回 nil。
@@ -197,6 +373,15 @@ func (h *Handler) Entry(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	origin := h.lookupOrigin(ctx, item.Forms, item.Readings)
+	if origin == nil {
+		surface, reading := kanaSurface(item.Forms, item.Readings)
+		origin = originFromSenses(surface, reading, sensesRaw, item.Forms)
+		if origin != nil {
+			h.saveOrigin(ctx, origin)
+		}
+	}
+
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"entry_id": id,
 		"forms":    item.Forms,
@@ -205,7 +390,7 @@ func (h *Handler) Entry(w http.ResponseWriter, r *http.Request) {
 		"pos":      item.Pos,
 		"glosses":  item.Glosses,
 		"zh":       zh,
-		"origin":   h.lookupOrigin(ctx, item.Forms, item.Readings),
+		"origin":   origin,
 		"cached":   cached,
 		"gen":      gen,
 	})

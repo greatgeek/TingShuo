@@ -10219,7 +10219,7 @@ function wsdCardEl(it) {
         ${it.match === 'ai' ? '<span class="dict-badge alt">AI</span>' : ''}
       </div>
     </div>
-    ${w.meaning ? `<div class="dict-gloss">${esc(w.meaning)}</div>` : ''}
+    ${w.meaning ? `<div class="dict-gloss">${esc(w.meaning)}${wordOriginHTML(w.surface, w.reading)}</div>` : ''}
     <div class="dict-detail" hidden></div>`;
   card.onclick = e => {
     const path = e.composedPath ? e.composedPath() : [];
