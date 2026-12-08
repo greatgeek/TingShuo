@@ -8948,9 +8948,20 @@ let DICT_SEQ = 0;
 
 const SVG_DICT_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>';
 
+// 卡片主词形：优先非常用/生僻标记的汉字表记；只有生僻汉字时退回假名（する 而不是 為る）
+const DICT_RARE_TAGS = ['rK', 'sK', 'iK', 'oK'];
+function dictHeadForm(forms) {
+  const kanji = forms.filter(f => f.kind === 'k');
+  const good = kanji.find(f => !(f.tags || []).some(t => DICT_RARE_TAGS.includes(t)));
+  if (good) return good;
+  const kana = forms.find(f => f.kind === 'r');
+  if (kana && kanji.length) return kana;
+  return forms[0] || {};
+}
+
 function dictWordOf(it) {
   const forms = it.forms || [];
-  const k = forms.find(f => f.kind === 'k') || forms[0] || {};
+  const k = dictHeadForm(forms);
   const readings = it.readings || [];
   const zh = (it.zh || []).filter(Boolean);
   const en = (it.glosses || []).filter(Boolean).slice(0, 3);
@@ -8964,7 +8975,7 @@ function dictWordOf(it) {
 function dictDetailWord(it, d) {
   const forms = (d.forms && d.forms.length ? d.forms : it.forms) || [];
   const readings = (d.readings && d.readings.length ? d.readings : it.readings) || [];
-  const k = forms.find(f => f.kind === 'k') || forms[0] || {};
+  const k = dictHeadForm(forms);
   const senses = (d.zh && d.zh.senses) || [];
   const meaning = senses.length
     ? senses.map(s => (s.zh || []).join('、')).join('；')
@@ -9014,6 +9025,12 @@ function dictRenderResults(r) {
   sum.className = 'dict-summary';
   sum.innerHTML = `<span>「${esc(r.query || DICT_LAST_Q)}」· ${DICT_ITEMS.length} 条</span><span>点卡片看释义与例句</span>`;
   box.appendChild(sum);
+  if (r.note) {
+    const nt = document.createElement('p');
+    nt.className = 'dict-note';
+    nt.textContent = r.note;
+    box.appendChild(nt);
+  }
   DICT_ITEMS.forEach(it => {
     const w = dictWordOf(it);
     const card = document.createElement('div');
@@ -9028,6 +9045,7 @@ function dictRenderResults(r) {
         </div>
         <div class="dict-tags">
           ${it.common ? '<span class="dict-badge">常用</span>' : ''}
+          ${it.match === 'compound' ? '<span class="dict-badge alt">原词</span>' : ''}
           ${it.match === 'base' ? '<span class="dict-badge alt">辞书形</span>' : ''}
           ${it.match === 'prefix' ? '<span class="dict-badge alt">前缀</span>' : ''}
         </div>
@@ -10193,6 +10211,12 @@ function wsdRender(r, surface, q) {
   sum.className = 'dict-summary';
   sum.innerHTML = `<span>${items.length} 条</span><span>点词条看释义与例句</span>`;
   body.appendChild(sum);
+  if (r.note) {
+    const nt = document.createElement('p');
+    nt.className = 'dict-note';
+    nt.textContent = r.note;
+    body.appendChild(nt);
+  }
   items.forEach((it, i) => {
     const card = wsdCardEl(it);
     body.appendChild(card);
@@ -10214,6 +10238,7 @@ function wsdCardEl(it) {
       </div>
       <div class="dict-tags">
         ${it.common ? '<span class="dict-badge">常用</span>' : ''}
+        ${it.match === 'compound' ? '<span class="dict-badge alt">原词</span>' : ''}
         ${it.match === 'base' ? '<span class="dict-badge alt">辞书形</span>' : ''}
         ${it.match === 'prefix' ? '<span class="dict-badge alt">前缀</span>' : ''}
         ${it.match === 'ai' ? '<span class="dict-badge alt">AI</span>' : ''}
@@ -10798,10 +10823,13 @@ function knRenderResults(r, q) {
   let html = '';
   if (words.length) {
     html += `<div class="card kn-rescard"><div class="card-head"><h2>词</h2><span class="status-chip">${words.length}</span></div>` +
-      words.map(w => `<button class="kn-hit" type="button" data-t="word" data-k="${escAttr(w.key)}">
-        <span class="kn-hit-t">${rubyWordHTML(w.title, w.reading) || esc(w.title)}</span>
-        <span class="kn-hit-s">${esc(w.sub || '')}</span>
-      </button>`).join('') + '</div>';
+      words.map(w => `<div class="kn-hit-row">
+        <button class="kn-hit" type="button" data-t="word" data-k="${escAttr(w.key)}">
+          <span class="kn-hit-t">${rubyWordHTML(w.title, w.reading) || esc(w.title)}</span>
+          <span class="kn-hit-s">${esc(w.sub || '')}</span>
+        </button>
+        <button class="kn-say" type="button" data-say="${escAttr(w.title)}" data-read="${escAttr(w.reading || '')}" title="听发音" aria-label="听发音">${SVG_SPEAK}</button>
+      </div>`).join('') + '</div>';
   }
   if (grams.length) {
     html += `<div class="card kn-rescard"><div class="card-head"><h2>语法</h2><span class="status-chip">${grams.length}</span></div>` +
@@ -10813,6 +10841,9 @@ function knRenderResults(r, q) {
   box.innerHTML = html;
   box.querySelectorAll('.kn-hit').forEach(el => {
     el.onclick = () => knOpenNode(el.dataset.t, el.dataset.k);
+  });
+  box.querySelectorAll('.kn-say[data-say]').forEach(el => {
+    el.onclick = e => { e.stopPropagation(); dictSpeak(el.dataset.say, el.dataset.read || '', el); };
   });
 }
 
@@ -10849,20 +10880,58 @@ function knBackNode() {
   knOpenNode(prev.type, prev.key, { back: true });
 }
 
-function knVideoRow(v) {
-  return `<button class="kn-app" type="button" data-ep="${escAttr(v.episode_id)}" data-seq="${v.seq}">
-    <span class="kn-app-k">${esc(v.title || '')} · 第 ${v.seq} 句</span>
-    <span class="kn-app-jp">${esc(v.text || '')}</span>
-    <span class="kn-app-zh">${esc(v.translation || '')}</span>
-  </button>`;
+function knVideoRow(v, i) {
+  const say = v.clip_url
+    ? `<button class="kn-say" type="button" data-vid="${i}" title="播放原声" aria-label="播放原声">${SVG_SPEAK}</button>`
+    : '';
+  return `<div class="kn-app-row">
+    <button class="kn-app" type="button" data-ep="${escAttr(v.episode_id)}" data-seq="${v.seq}">
+      <span class="kn-app-k">${esc(v.title || '')} · 第 ${v.seq} 句</span>
+      <span class="kn-app-jp">${esc(v.text || '')}</span>
+      <span class="kn-app-zh">${esc(v.translation || '')}</span>
+    </button>${say}
+  </div>`;
+}
+
+// 知识页原声切片播放：与句子 TTS 共用 WS_AUDIO，停止/切换时自动还原按钮
+let KN_CLIP_AUDIO = null;
+let KN_CLIP_BTN = null;
+function knStopClip() {
+  const a = KN_CLIP_AUDIO;
+  KN_CLIP_AUDIO = null;
+  if (a) { try { a.pause(); } catch {} }
+  if (KN_CLIP_BTN) { restoreBtnIcon(KN_CLIP_BTN); KN_CLIP_BTN = null; }
+}
+function knPlayClip(url, btn) {
+  if (!url) return;
+  knStopClip();
+  markBtnBusy(btn);
+  wsStopAudio();
+  const a = new Audio(url);
+  KN_CLIP_AUDIO = a;
+  KN_CLIP_BTN = btn;
+  WS_AUDIO = a;
+  const done = () => {
+    if (KN_CLIP_AUDIO !== a) return;
+    KN_CLIP_AUDIO = null;
+    if (KN_CLIP_BTN) { restoreBtnIcon(KN_CLIP_BTN); KN_CLIP_BTN = null; }
+    if (WS_AUDIO === a) WS_AUDIO = null;
+  };
+  a.onended = done;
+  a.addEventListener('pause', done, { once: true });
+  a.onerror = () => { done(); toast('播放失败：音频解码错误'); };
+  playUnlock(a).catch(e => { done(); toast('播放失败：' + e.message); });
 }
 
 function knRenderNode(d) {
   const isWord = d.type === 'word';
   const origin = d.origin || (isWord ? wordOriginOf(d.title, d.reading) : null);
   const titleHTML = isWord ? (rubyWordHTML(d.title, d.reading) || esc(d.title)) : esc(d.title);
+  const titleSay = isWord
+    ? `<button class="kn-say" type="button" data-say="${escAttr(d.title)}" data-read="${escAttr(d.reading || '')}" title="听发音" aria-label="听发音">${SVG_SPEAK}</button>`
+    : '';
   let html = `<div class="card kn-nodecard">
-    <div class="card-head"><h2>${titleHTML}</h2><span class="status-chip">${isWord ? '词' : '语法'}</span></div>`;
+    <div class="card-head"><div class="kn-title-wrap"><h2>${titleHTML}</h2>${titleSay}</div><span class="status-chip">${isWord ? '词' : '语法'}</span></div>`;
   if (isWord) {
     html += `<div class="kn-mean">${esc(d.meaning || '')} ${origin ? `<span class="word-origin">${esc(wordOriginLabel(origin))}</span>` : ''}</div>`;
     if (d.pos) html += `<div class="kn-pos">${esc(d.pos)}</div>`;
@@ -10873,7 +10942,6 @@ function knRenderNode(d) {
   }
   html += `<div class="kn-actions">`;
   if (KN_STACK.length) html += `<button class="btn ghost" type="button" id="kn-backnode">← 上一个知识点</button>`;
-  if (isWord) html += `<button class="btn ghost" type="button" id="kn-speak">${SVG_SPEAK} 发音</button>`;
   html += `<button class="btn ghost" type="button" id="kn-backsearch">回到搜索结果</button></div></div>`;
 
   html += `<div class="card kn-rel">
@@ -10901,19 +10969,31 @@ function knRenderNode(d) {
   }
   if (examples.length) {
     html += `<div class="card kn-apps"><div class="card-head"><h2>${isWord ? '语法例句' : '例句'}</h2><span class="status-chip">${examples.length}</span></div>
-      <div class="kn-app-list">${examples.map(x => `<button class="kn-app" type="button" data-pattern="${escAttr(x.pattern || '')}">
-        <span class="kn-app-k">${esc(x.pattern || '')}${x.book ? ' · ' + esc(x.book) : ''}${x.lesson_no ? ' 第 ' + x.lesson_no + ' 课' : ''}</span>
-        <span class="kn-app-jp">${esc(x.text || '')}</span>
-        <span class="kn-app-zh">${esc(x.translation || '')}</span>
-      </button>`).join('')}</div></div>`;
+      <div class="kn-app-list">${examples.map((x, i) => `<div class="kn-app-row">
+        <button class="kn-app" type="button" data-pattern="${escAttr(x.pattern || '')}">
+          <span class="kn-app-k">${esc(x.pattern || '')}${x.book ? ' · ' + esc(x.book) : ''}${x.lesson_no ? ' 第 ' + x.lesson_no + ' 课' : ''}</span>
+          <span class="kn-app-jp">${esc(x.text || '')}</span>
+          <span class="kn-app-zh">${esc(x.translation || '')}</span>
+        </button>
+        <button class="kn-say" type="button" data-ex="${i}" title="朗读例句" aria-label="朗读例句">${SVG_SPEAK}</button>
+      </div>`).join('')}</div></div>`;
   }
   if (!videos.length && !dirs.length && !lessons.length && !examples.length) {
     html += `<div class="card"><div class="empty-state"><b>暂时没有出现记录</b><p>这个词/语法还没有进入已学课次或影视本。</p></div></div>`;
   }
   const box = $('kn-node');
   box.innerHTML = html;
-  const speak = $('kn-speak');
-  if (speak) speak.onclick = e => { e.stopPropagation(); dictSpeak(d.title, d.reading && d.reading !== d.title ? d.reading : '', speak); };
+  box.querySelectorAll('.kn-say[data-say]').forEach(el => {
+    el.onclick = e => { e.stopPropagation(); dictSpeak(el.dataset.say, el.dataset.read || '', el); };
+  });
+  box.querySelectorAll('.kn-say[data-ex]').forEach(el => {
+    const x = examples[parseInt(el.dataset.ex, 10)];
+    el.onclick = e => { e.stopPropagation(); if (x) sayAudio(x.text, el, false, x.ruby_tokens); };
+  });
+  box.querySelectorAll('.kn-say[data-vid]').forEach(el => {
+    const v = videos[parseInt(el.dataset.vid, 10)];
+    el.onclick = e => { e.stopPropagation(); if (v) knPlayClip(v.clip_url, el); };
+  });
   $('kn-backsearch').onclick = () => { $('kn-results').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   const backNode = $('kn-backnode');
   if (backNode) backNode.onclick = knBackNode;
@@ -10973,9 +11053,9 @@ function knRenderRelations(r) {
     body.innerHTML = '<p class="hint">AI 暂时没有找到可靠的关联知识点。</p>';
     return;
   }
-  body.innerHTML = items.map(it => {
+  body.innerHTML = items.map((it, idx) => {
     const ev = it.evidence || null;
-    const ex = ev && ev.jp ? `<div class="kn-rel-ex"><span class="kn-ex-k">${ev.source === 'llm' ? 'AI 例句' : '例句'}</span>${esc(ev.jp)}${ev.zh ? `<div class="kn-ex-zh">${esc(ev.zh)}</div>` : ''}</div>` : '';
+    const ex = ev && ev.jp ? `<div class="kn-rel-ex"><span class="kn-ex-k">${ev.source === 'llm' ? 'AI 例句' : '例句'}</span>${esc(ev.jp)}<button class="kn-say kn-say-sm" type="button" data-ev="${idx}" title="朗读例句" aria-label="朗读例句">${SVG_SPEAK}</button>${ev.zh ? `<div class="kn-ex-zh">${esc(ev.zh)}</div>` : ''}</div>` : '';
     return `<div class="kn-relrow" data-id="${escAttr(it.id)}">
       <div class="kn-relhead">
         <span class="kn-rel-tag">${esc(it.label || it.rel)}</span>
@@ -10995,6 +11075,10 @@ function knRenderRelations(r) {
       }
       knOpenNode(el.dataset.t, el.dataset.k, { push: true });
     };
+  });
+  body.querySelectorAll('.kn-say[data-ev]').forEach(el => {
+    const it = items[parseInt(el.dataset.ev, 10)];
+    el.onclick = e => { e.stopPropagation(); if (it && it.evidence) sayAudio(it.evidence.jp, el); };
   });
   body.querySelectorAll('.kn-rel-hide').forEach(el => {
     el.onclick = async e => {

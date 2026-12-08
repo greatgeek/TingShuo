@@ -91,6 +91,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 	}
 	items := exact
 	mode := "jp"
+	note := ""
 
 	// 单字/两字汉字查询在精确命中之外补前缀建议（部 → 部屋/部分...）
 	if len(exact) > 0 {
@@ -124,7 +125,22 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 					httpx.Err(w, httpx.Internal(err.Error()))
 					return
 				}
-				items = baseItems
+				// 名词＋する 的复合动词（注文しました）没有独立词条：
+				// 优先给出原词「注文」，再附辞书形「する」，避免只剩する同音词。
+				if comp := suruCompound(q); comp != "" {
+					compItems, cerr := h.searchForms(ctx, []string{comp}, 1, "compound")
+					if cerr == nil && len(compItems) > 0 {
+						if len(baseItems) > 1 {
+							baseItems = baseItems[:1]
+						}
+						items = appendExcluding(compItems, baseItems, 8)
+						note = "「" + q + "」按「" + comp + "」＋「する」查找，已优先显示原词「" + comp + "」"
+					} else {
+						items = baseItems
+					}
+				} else {
+					items = baseItems
+				}
 			}
 		}
 	}
@@ -140,7 +156,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 		items = []Item{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"query": q, "mode": mode, "items": items,
+		"query": q, "mode": mode, "items": items, "note": note,
 	})
 }
 
@@ -755,17 +771,12 @@ var (
 
 // baseForms 用 kagome 还原辞书形：食べました → 食べる、行った → 行く。
 func baseForms(q string) []string {
-	tokOnce.Do(func() {
-		t, err := tokenizer.New(ipa.Dict())
-		if err == nil {
-			dictTok = t
-		}
-	})
-	if dictTok == nil {
+	tok := dictTokenizer()
+	if tok == nil {
 		return nil
 	}
 	out := []string{}
-	for _, t := range dictTok.Tokenize(q) {
+	for _, t := range tok.Tokenize(q) {
 		if t.ID == tokenizer.BosEosID || t.Surface == "" {
 			continue
 		}
@@ -782,6 +793,49 @@ func baseForms(q string) []string {
 		}
 	}
 	return out
+}
+
+func dictTokenizer() *tokenizer.Tokenizer {
+	tokOnce.Do(func() {
+		t, err := tokenizer.New(ipa.Dict())
+		if err == nil {
+			dictTok = t
+		}
+	})
+	return dictTok
+}
+
+// suruCompound 提取「名词＋する」复合动词的原词：注文しました → 注文。
+// 只在「する」动词前紧邻名词时返回，避免把 貸しました/出しました 误拆成 貸/出。
+func suruCompound(q string) string {
+	tok := dictTokenizer()
+	if tok == nil {
+		return ""
+	}
+	toks := tok.Tokenize(q)
+	for i := 1; i < len(toks); i++ {
+		t := toks[i]
+		if t.ID == tokenizer.BosEosID || t.Surface == "" {
+			continue
+		}
+		pos := t.POS()
+		if len(pos) == 0 || pos[0] != "動詞" {
+			continue
+		}
+		if bf, ok := t.BaseForm(); !ok || bf != "する" {
+			continue
+		}
+		prev := toks[i-1]
+		if prev.ID == tokenizer.BosEosID || prev.Surface == "" {
+			return ""
+		}
+		ppos := prev.POS()
+		if len(ppos) == 0 || ppos[0] != "名詞" || (len(ppos) > 1 && ppos[1] == "代名詞") {
+			return ""
+		}
+		return prev.Surface
+	}
+	return ""
 }
 
 // potentialBases 处理分词器没还原的可能形/命令形：寄れる→寄る、書ける→書く、食べろ→食べる。

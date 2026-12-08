@@ -2950,6 +2950,11 @@ body.rec-playing #sc-recite-play { padding-bottom: 104px; }
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
   padding: 0 3px; font-size: 12px; color: var(--ink3); letter-spacing: .02em;
 }
+.dict-note {
+  margin: 6px 3px 0; padding: 7px 10px;
+  border-radius: 8px; background: var(--accent-soft);
+  font-size: 11.5px; color: var(--accent-deep); line-height: 1.6;
+}
 .dict-card {
   padding: 16px; cursor: pointer;
   transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
@@ -3733,8 +3738,14 @@ body.vbfeed-on { overflow: hidden; }
 .kn-pos { font-size: 11px; color: var(--ink3); margin-top: 4px; }
 .kn-body { font-size: 13px; color: var(--ink2); line-height: 1.8; white-space: pre-wrap; margin: 6px 0 0; }
 .kn-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.kn-actions .btn { display: inline-flex; align-items: center; gap: 5px; }
-.kn-actions .btn svg { width: 14px; height: 14px; }
+.kn-actions .btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  width: auto; min-width: 0; height: 34px; margin: 0; padding: 0 14px;
+  border-radius: 999px; font-size: 12.5px; font-weight: 500;
+  background: var(--surface); color: var(--ink2); border-color: var(--line);
+}
+.kn-actions .btn:hover { background: var(--surface-2); color: var(--ink); border-color: var(--line-strong); }
+.kn-actions .btn svg { width: 13px; height: 13px; }
 .kn-rel, .kn-apps { margin-top: 12px; }
 .kn-app-list { display: flex; flex-direction: column; }
 .kn-app {
@@ -3747,6 +3758,25 @@ body.vbfeed-on { overflow: hidden; }
 .kn-app-k { font-size: 11px; color: var(--ink3); }
 .kn-app-jp { font-size: 14px; color: var(--ink); line-height: 1.6; }
 .kn-app-zh { font-size: 12px; color: var(--ink3); line-height: 1.5; }
+
+/* 知识页音频按钮：词条/例句右侧小喇叭 */
+.kn-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kn-hit-row, .kn-app-row {
+  display: flex; align-items: center; gap: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.kn-hit-row:last-child, .kn-app-row:last-child { border-bottom: 0; }
+.kn-hit-row .kn-hit, .kn-app-row .kn-app { flex: 1; min-width: 0; border-bottom: 0; }
+.kn-say {
+  flex: none; width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--line); border-radius: 9px;
+  background: var(--surface-2); color: var(--ink3); cursor: pointer;
+  display: inline-grid; place-items: center;
+}
+.kn-say svg { width: 15px; height: 15px; }
+.kn-say:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+.kn-say-sm { width: 26px; height: 26px; border-radius: 8px; margin-left: 6px; vertical-align: -7px; }
+.kn-say-sm svg { width: 13px; height: 13px; }
 
 /* ===== 知识关联：AI 关系行 ===== */
 .kn-relrow { padding: 10px 0; border-bottom: 1px dashed var(--line); }

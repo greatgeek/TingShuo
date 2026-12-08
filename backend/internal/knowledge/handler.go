@@ -4,6 +4,7 @@ package knowledge
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
@@ -193,11 +194,12 @@ type lessonApp struct {
 }
 
 type exampleApp struct {
-	Pattern     string `json:"pattern"`
-	Book        string `json:"book"`
-	LessonNo    int    `json:"lesson_no"`
-	Text        string `json:"text"`
-	Translation string `json:"translation"`
+	Pattern     string          `json:"pattern"`
+	Book        string          `json:"book"`
+	LessonNo    int             `json:"lesson_no"`
+	Text        string          `json:"text"`
+	Translation string          `json:"translation"`
+	Ruby        json.RawMessage `json:"ruby_tokens"`
 }
 
 type originInfo struct {
@@ -347,7 +349,8 @@ func (h *Handler) nodeWord(w http.ResponseWriter, r *http.Request, uid, key stri
 
 	examples := []exampleApp{}
 	rows, err = h.pool.Query(ctx, `
-		SELECT gp.pattern, gp.book, gp.lesson_no, ge.text, COALESCE(ge.translation, '')
+		SELECT gp.pattern, gp.book, gp.lesson_no, ge.text, COALESCE(ge.translation, ''),
+		       COALESCE(ge.ruby_tokens, '[]'::jsonb)
 		FROM grammar_example ge
 		JOIN grammar_point gp ON gp.id = ge.point_id
 		WHERE strpos(ge.text, $1) > 0
@@ -356,7 +359,9 @@ func (h *Handler) nodeWord(w http.ResponseWriter, r *http.Request, uid, key stri
 	if err == nil {
 		for rows.Next() {
 			var e exampleApp
-			if rows.Scan(&e.Pattern, &e.Book, &e.LessonNo, &e.Text, &e.Translation) == nil {
+			var ruby []byte
+			if rows.Scan(&e.Pattern, &e.Book, &e.LessonNo, &e.Text, &e.Translation, &ruby) == nil {
+				e.Ruby = json.RawMessage(ruby)
 				examples = append(examples, e)
 			}
 		}
@@ -407,13 +412,16 @@ func (h *Handler) nodeGrammar(w http.ResponseWriter, r *http.Request, pattern st
 	examples := []exampleApp{}
 	if pointID != "" {
 		rows, err := h.pool.Query(ctx, `
-			SELECT gp.pattern, gp.book, gp.lesson_no, ge.text, COALESCE(ge.translation, '')
+			SELECT gp.pattern, gp.book, gp.lesson_no, ge.text, COALESCE(ge.translation, ''),
+			       COALESCE(ge.ruby_tokens, '[]'::jsonb)
 			FROM grammar_example ge JOIN grammar_point gp ON gp.id = ge.point_id
 			WHERE ge.point_id = $1 ORDER BY ge.seq LIMIT 20`, pointID)
 		if err == nil {
 			for rows.Next() {
 				var e exampleApp
-				if rows.Scan(&e.Pattern, &e.Book, &e.LessonNo, &e.Text, &e.Translation) == nil {
+				var ruby []byte
+				if rows.Scan(&e.Pattern, &e.Book, &e.LessonNo, &e.Text, &e.Translation, &ruby) == nil {
+					e.Ruby = json.RawMessage(ruby)
 					examples = append(examples, e)
 				}
 			}
