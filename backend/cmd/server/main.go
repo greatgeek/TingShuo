@@ -19,6 +19,7 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/dev"
 	"github.com/greatgeek/TingShuo/backend/internal/dict"
 	"github.com/greatgeek/TingShuo/backend/internal/favorite"
+	"github.com/greatgeek/TingShuo/backend/internal/game"
 	"github.com/greatgeek/TingShuo/backend/internal/generate"
 	"github.com/greatgeek/TingShuo/backend/internal/grammar"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
@@ -104,6 +105,7 @@ func run() error {
 	podH := podcast.NewHandler(pool, doubaopod.New(os.Getenv("DOUBAO_TTS_API_KEY")), store)
 	podH.StartWorker(ctx) // 长片一集要跑十几分钟，生成走后台任务，前端轮询进度
 	favH := favorite.NewHandler(pool)
+	gameH := game.NewHandler(pool)
 	wordH := word.NewHandler(pool)
 	knH := knowledge.NewHandler(pool)
 	vbH := videobook.NewHandler(pool)
@@ -182,6 +184,11 @@ func run() error {
 			sec.Post("/words/clips/backfill", clipH.Backfill)
 
 			wsH := wordstudy.NewHandler(pool, azureTTS, store)
+			sec.Get("/game/dirs", gameH.Dirs)
+			sec.Get("/game/stage", gameH.Stage)
+			sec.Post("/game/questions", gameH.Questions)
+			sec.Post("/game/result", gameH.Result)
+
 			sec.Get("/word-study/status", wsH.Status)
 			sec.Get("/word-study/dir/{dir_id}/quiz", wsH.DirQuiz)
 			sec.Post("/word-study/dir/{dir_id}/enrich", wsH.EnrichDir)

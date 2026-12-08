@@ -160,6 +160,15 @@
       </div>
 
       <div class="card lib-tile wide">
+        <span class="lib-ic ic-accent" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="19" height="11" rx="4"/><path d="M7 10v4M5 12h4"/><circle cx="16" cy="11" r="1"/><circle cx="18.5" cy="13.5" r="1"/></svg></span>
+        <div class="lib-main">
+          <h2>训练场</h2>
+          <p class="hint" id="game-desc">3 分钟短局：听音辨形、假名拼写、语法拼句；错题自动进复习。</p>
+        </div>
+        <button class="btn ghost compact-btn" id="home-game-btn" aria-label="进入训练场">进入 <span class="lib-go">→</span></button>
+      </div>
+
+      <div class="card lib-tile wide">
         <span class="lib-ic ic-gold" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M8.1 6h7.8M7.1 7.9l3.7 8.2M16.9 7.9l-3.7 8.2"/></svg></span>
         <div class="lib-main">
           <h2>知识关联</h2>
@@ -438,6 +447,28 @@
     </div>
   </section>
 
+  <!-- 训练场 -->
+  <section class="screen" id="sc-game">
+    <div class="card game-head">
+      <div class="card-head"><h2>训练场</h2><span class="status-chip" id="game-stat">—</span></div>
+      <div class="game-stage-row">
+        <button class="game-stage" id="game-stage-btn" type="button">
+          <span class="game-stage-name" id="game-stage-name">选择生词目录</span>
+          <span class="game-stage-meta" id="game-stage-meta">—</span>
+        </button>
+        <button class="btn ghost compact-btn" id="game-stage-change" type="button">换关</button>
+      </div>
+      <div class="game-head-row">
+        <span class="game-today" id="game-today">今日委托：未完成</span>
+        <label class="game-toggle"><input type="checkbox" id="game-timed" checked>计时</label>
+        <label class="game-toggle"><input type="checkbox" id="game-sound" checked>音效</label>
+      </div>
+    </div>
+    <div class="game-cards" id="game-cards"></div>
+    <div class="card game-side" id="game-weak-card" hidden></div>
+    <div class="card game-side" id="game-week-card" hidden></div>
+  </section>
+
   <section class="screen" id="sc-notebook">
     <div class="nb-headpin" id="nb-headpin">
     <div class="nb-tabs" id="nb-tabs">
@@ -463,6 +494,7 @@
         <button class="btn ghost nb-icon nb-feed" id="nb-feed-btn" title="刷视频：影视原声 + 字幕，一滑一条" aria-label="刷视频">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="m10 9 5 3-5 3V9Z"/></svg>
         </button>
+        <button class="btn ghost nb-icon nb-test" id="nb-train-btn" title="训练本目录：听辨/拼写/拼句" aria-label="训练本目录">训</button>
         <button class="btn ghost nb-icon nb-test" id="nb-test-btn" title="测试本目录全部词（句子挖空为主）" aria-label="测试本目录">测</button>
         <div class="nb-more-wrap">
           <button class="btn ghost nb-icon" id="nb-more-btn" type="button" title="更多操作" aria-label="更多操作">⋯</button>
@@ -784,6 +816,44 @@
     <div id="nb-new-body"></div>
   </div>
 </div>
+<div class="picker-mask nb-cfg-mask" id="game-dir-mask" style="display:none">
+  <div class="picker card nb-cfg gamedir-pick" role="dialog" aria-modal="true" aria-label="选择训练关卡">
+    <h2>选择训练关卡</h2>
+    <p class="nb-cfg-sub">关卡就是生词本里的一个目录，题目从里面的词和例句自动生成。</p>
+    <input id="game-dir-q" placeholder="搜索目录名称">
+    <div class="picker-list" id="game-dir-list"></div>
+    <button class="btn ghost" id="game-dir-cancel" type="button">取消</button>
+  </div>
+</div>
+<div class="game-mask" id="game-mask" hidden>
+  <div class="game-shell">
+    <div class="game-top">
+      <button class="game-exit" id="game-exit" type="button" aria-label="退出本局">×</button>
+      <div class="game-top-mid">
+        <span id="game-qstat">—</span>
+        <div class="game-bar"><i id="game-bar-fill"></i></div>
+      </div>
+      <div class="game-top-right">
+        <span class="game-timer" id="game-timer">—</span>
+        <span class="game-combo" id="game-combo">x0</span>
+      </div>
+    </div>
+    <div class="game-stagearea" id="game-stagearea"></div>
+    <div class="game-nextbar" id="game-nextbar" hidden><button class="btn accent game-next-main" id="game-next-main" type="button">下一题</button></div>
+    <div class="game-feedback" id="game-feedback"></div>
+    <div class="game-pause" id="game-pause" hidden><span>已暂停</span><button class="btn accent" id="game-resume" type="button">继续</button></div>
+    <div class="game-confirm" id="game-confirm" hidden>
+      <div class="game-confirm-card" role="dialog" aria-modal="true" aria-labelledby="game-confirm-title">
+        <h3 id="game-confirm-title">退出本局？</h3>
+        <p>本局成绩不会保存，错题也不会进入复习。</p>
+        <div class="game-confirm-btns">
+          <button class="btn accent" id="game-confirm-cancel" type="button">继续答题</button>
+          <button class="btn ghost game-confirm-exit" id="game-confirm-ok" type="button">退出</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="card lpod" id="lpod" hidden>
   <div class="lpod-head">
     <span class="lpod-note" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.5" y="14.5" width="4" height="7" rx="1.8"/><rect x="17.5" y="14.5" width="4" height="7" rx="1.8"/></svg></span>
@@ -886,5 +956,6 @@
 </div>
 <script src="js/ruby-splits.js"></script>
 <script src="js/app.js"></script>
+<script src="js/game.js"></script>
 </body>
 </html>

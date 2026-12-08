@@ -8532,7 +8532,7 @@ async function podWatch(jobId) {
 const ST_FEATURE_LABEL = {
   learn: '课程学习', review: '句子复习', library: '生词库', wordstudy: '背词',
   aiask: '问AI', notebook: '生词本', grammar: '语法本', quiz: '语法测验',
-  recite: '课文本', 'recite-play': '课文练习', nbres: '生词本资源',
+  recite: '课文本', 'recite-play': '课文练习', nbres: '生词本资源', game: '训练场',
 };
 const ST_SCREENS = new Set(Object.keys(ST_FEATURE_LABEL));
 const ST_GOALS = [10, 15, 20, 30, 45, 60, 90, 120];

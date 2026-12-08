@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS game_weak;
+DROP TABLE IF EXISTS game_best;
+DROP TABLE IF EXISTS game_round;
