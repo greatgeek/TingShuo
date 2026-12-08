@@ -5149,7 +5149,7 @@ async function aiRun(q, bub) {
 // ============ 列表连播（▶ 全播）============
 // 顺序：每词读 word 次 → 其例句逐句各读 sent 次；整表循环 loop 次。仅日语音频。
 let PL_CFG = (() => {
-  const def = { word: 2, sent: 1, loop: 1, wgap: 1, sgap: 1, wrate: 1, srate: 1, wmean: true, smean: true };
+  const def = { word: 2, phrase: 1, sent: 1, loop: 1, wgap: 1, pgap: 1, sgap: 1, wrate: 1, prate: 1, srate: 1, wmean: true, pmean: true, smean: true };
   try { return Object.assign(def, JSON.parse(localStorage.getItem('ts_nb_play_cfg') || '{}')); }
   catch { return def; }
 })();
@@ -5197,6 +5197,15 @@ function nbPlayItems() {
       items.push({ kind: 'word', w });
       const say = zhSpeechText(w.meaning);
       if (PL_CFG.wmean && say) items.push({ kind: 'wmean', w, say });
+    }
+    const phrases = w.phrases || [];
+    if (PL_CFG.phrase > 0 && phrases.length) {
+      phrases.forEach((p, pi) => {
+        for (let k = 0; k < PL_CFG.phrase; k++) {
+          items.push({ kind: 'phrase', w, p, pi });
+          if (PL_CFG.pmean && p.translation) items.push({ kind: 'pmean', w, p, pi });
+        }
+      });
     }
     (w.sentences || []).forEach((s, si) => {
       for (let k = 0; k < PL_CFG.sent; k++) {
@@ -5329,14 +5338,14 @@ function nbPlayJumpToIndex(idx) {
   nbPlayStep();
 }
 
-// 方向键跳转：只在「单词读音 / 例句原声」之间走，跳过中文含义/句译与同一项的重复遍数
+// 方向键跳转：只在「单词读音 / 词组 / 例句原声」之间走，跳过中文含义/翻译与同一项的重复遍数
 function nbPlayUnits() {
   const units = [];
   PL.items.forEach((it, i) => {
-    if (it.kind !== 'word' && it.kind !== 'sent') return;
+    if (it.kind !== 'word' && it.kind !== 'sent' && it.kind !== 'phrase') return;
     const p = units[units.length - 1];
-    if (p && p.kind === it.kind && p.w === it.w && p.si === it.si) return;
-    units.push({ kind: it.kind, w: it.w, si: it.si, i });
+    if (p && p.kind === it.kind && p.w === it.w && p.si === it.si && p.pi === it.pi) return;
+    units.push({ kind: it.kind, w: it.w, si: it.si, pi: it.pi, i });
   });
   return units;
 }
@@ -5377,17 +5386,22 @@ function nbPlayHighlight(it) {
   row.classList.add('playing');
   // 播放期只展开不折叠：向下增长不拉动视口，折叠上方内容才会造成跳动
   if (!row.querySelector('.nb-sents')) row.appendChild(nbBuildSents(it.w));
-  const eff = it.kind === 'wmean' ? 'word' : it.kind === 'smean' ? 'sent' : it.kind;
+  const eff = it.kind === 'wmean' ? 'word' : it.kind === 'smean' ? 'sent' : it.kind === 'pmean' ? 'phrase' : it.kind;
   if (eff === 'sent') {
     const sr = row.querySelectorAll('.nb-sent')[it.si];
     if (sr) { sr.classList.add('playing'); nbScrollToPlaying(sr); }
+  } else if (eff === 'phrase') {
+    const pr = row.querySelectorAll('.nb-phrase')[it.pi];
+    if (pr) { pr.classList.add('playing'); nbScrollToPlaying(pr); }
   } else {
     nbScrollToPlaying(row);
   }
   const wi = words.indexOf(it.w) + 1;
   const zh = it.kind === 'wmean' ? ` · 中文：${(it.say || '').slice(0, 14)}`
-    : it.kind === 'smean' ? ` · 中文：${(it.s.translation || '').slice(0, 14)}` : '';
-  const sent = eff === 'sent' ? ` · 句 ${it.si + 1}/${(it.w.sentences || []).length}：${it.s.text.slice(0, 18)}` : ' · 单词';
+    : it.kind === 'smean' ? ` · 中文：${(it.s.translation || '').slice(0, 14)}`
+    : it.kind === 'pmean' ? ` · 中文：${(it.p.translation || '').slice(0, 14)}` : '';
+  const sent = eff === 'sent' ? ` · 句 ${it.si + 1}/${(it.w.sentences || []).length}：${it.s.text.slice(0, 18)}`
+    : eff === 'phrase' ? ` · 词组 ${it.pi + 1}/${(it.w.phrases || []).length}：${it.p.text.slice(0, 18)}` : ' · 单词';
   $('nb-now-text').textContent = `遍 ${PL.loop + 1}/${PL_CFG.loop} · 词 ${wi}/${words.length} ${it.w.surface}${sent}${zh}`;
 }
 
@@ -5400,6 +5414,8 @@ async function nbPlayStep(autoplay = true) {
     let url;
     if (it.kind === 'word') url = await wordAudioBlobURL(it.w.word_id, it.w.reading);
     else if (it.kind === 'wmean') url = await sayBlobURL(it.say, ZH_VOICE);
+    else if (it.kind === 'pmean') url = await sayBlobURL(it.p.translation, ZH_VOICE);
+    else if (it.kind === 'phrase') url = await sayBlobURL(it.p.text, undefined, phraseSpeechRuby(it.w, it.p));
     else if (it.kind === 'smean') url = await sayBlobURL(it.s.translation, ZH_VOICE);
     else url = await sayBlobURL(it.s.text, undefined, it.s.ruby_tokens);
     if (PL !== pl || PL.i !== idx) return;
@@ -5415,16 +5431,20 @@ async function nbPlayStep(autoplay = true) {
   }
 }
 
-// gapFor 每条音频播完后的停顿秒数：词系/句系分开配
+// gapFor 每条音频播完后的停顿秒数：词系/词组系/句系分开配
 function gapFor(it) {
   if (!it) return 0;
-  return (it.kind === 'word' || it.kind === 'wmean') ? (PL_CFG.wgap || 0) : (PL_CFG.sgap || 0);
+  if (it.kind === 'word' || it.kind === 'wmean') return PL_CFG.wgap || 0;
+  if (it.kind === 'phrase' || it.kind === 'pmean') return PL_CFG.pgap || 0;
+  return PL_CFG.sgap || 0;
 }
 
-// rateFor 每组音频的倍速：单词与其中文含义同速，例句与句译同速
+// rateFor 每组音频的倍速：单词与其中文含义同速，词组与译文同速，例句与句译同速
 function rateFor(it) {
   if (!it) return 1;
-  return (it.kind === 'word' || it.kind === 'wmean') ? (PL_CFG.wrate || 1) : (PL_CFG.srate || 1);
+  if (it.kind === 'word' || it.kind === 'wmean') return PL_CFG.wrate || 1;
+  if (it.kind === 'phrase' || it.kind === 'pmean') return PL_CFG.prate || 1;
+  return PL_CFG.srate || 1;
 }
 
 // 预设里没有的旧倍速值（手工改过 localStorage 等）补一个选项，避免下拉显示空白
@@ -5441,36 +5461,41 @@ function setRateSel(id, v) {
 
 function openNbCfg() {
   $('cfg-word').value = PL_CFG.word;
+  $('cfg-phrase').value = PL_CFG.phrase == null ? 1 : PL_CFG.phrase;
   $('cfg-sent').value = PL_CFG.sent;
   $('cfg-loop').value = PL_CFG.loop;
   $('cfg-wgap').value = PL_CFG.wgap == null ? 1 : PL_CFG.wgap;
+  $('cfg-pgap').value = PL_CFG.pgap == null ? 1 : PL_CFG.pgap;
   $('cfg-sgap').value = PL_CFG.sgap == null ? 1 : PL_CFG.sgap;
   setRateSel('cfg-wrate', PL_CFG.wrate || 1);
+  setRateSel('cfg-prate', PL_CFG.prate || 1);
   setRateSel('cfg-srate', PL_CFG.srate || 1);
   $('cfg-wmean').checked = !!PL_CFG.wmean;
+  $('cfg-pmean').checked = !!PL_CFG.pmean;
   $('cfg-smean').checked = !!PL_CFG.smean;
   $('nb-cfg-mask').style.display = 'flex';
 }
 function saveNbCfg() {
   const c = v => Math.min(99, Math.max(1, parseInt(v, 10) || 1));
+  const c0 = v => Math.min(99, Math.max(0, parseInt(v, 10) || 0));
   const g = v => Math.min(10, Math.max(0, parseInt(v, 10) || 0));
   const rt = v => Math.min(2, Math.max(0.5, parseFloat(v) || 1));
   const prev = PL_CFG;
   PL_CFG = {
-    word: c($('cfg-word').value), sent: c($('cfg-sent').value), loop: c($('cfg-loop').value),
-    wgap: g($('cfg-wgap').value), sgap: g($('cfg-sgap').value),
-    wrate: rt($('cfg-wrate').value), srate: rt($('cfg-srate').value),
-    wmean: $('cfg-wmean').checked, smean: $('cfg-smean').checked,
+    word: c($('cfg-word').value), phrase: c0($('cfg-phrase').value), sent: c($('cfg-sent').value), loop: c($('cfg-loop').value),
+    wgap: g($('cfg-wgap').value), pgap: g($('cfg-pgap').value), sgap: g($('cfg-sgap').value),
+    wrate: rt($('cfg-wrate').value), prate: rt($('cfg-prate').value), srate: rt($('cfg-srate').value),
+    wmean: $('cfg-wmean').checked, pmean: $('cfg-pmean').checked, smean: $('cfg-smean').checked,
   };
   localStorage.setItem('ts_nb_play_cfg', JSON.stringify(PL_CFG));
   $('nb-cfg-mask').style.display = 'none';
-  toast(`已保存：词 ×${PL_CFG.word}·${PL_CFG.wrate}× · 句 ×${PL_CFG.sent}·${PL_CFG.srate}× · 循环 ×${PL_CFG.loop}`);
+  toast(`已保存：词 ×${PL_CFG.word} · 词组 ×${PL_CFG.phrase} · 句 ×${PL_CFG.sent} · 循环 ×${PL_CFG.loop}`);
   if (PL) { // 倍速即时生效：当前这条音频不用重播就能变速
     PL.audio.defaultPlaybackRate = rateFor(PL.items[PL.i]);
     PL.audio.playbackRate = rateFor(PL.items[PL.i]);
   }
-  const changed = prev.word !== PL_CFG.word || prev.sent !== PL_CFG.sent ||
-    !!prev.wmean !== !!PL_CFG.wmean || !!prev.smean !== !!PL_CFG.smean;
+  const changed = prev.word !== PL_CFG.word || prev.phrase !== PL_CFG.phrase || prev.sent !== PL_CFG.sent ||
+    !!prev.wmean !== !!PL_CFG.wmean || !!prev.pmean !== !!PL_CFG.pmean || !!prev.smean !== !!PL_CFG.smean;
   if (changed) nbPlayApplyCfg();
   else if (PL) nbPlayHighlight(PL.items[PL.i]); // 只改进度类设置时刷新「遍 x/y」显示
 }
@@ -5486,6 +5511,8 @@ function nbPlayApplyCfg() {
   if (cur) {
     if (cur.kind === 'word' || cur.kind === 'wmean')
       idx = items.findIndex(x => x.kind === 'word' && x.w === cur.w);
+    else if (cur.kind === 'phrase' || cur.kind === 'pmean')
+      idx = items.findIndex(x => x.kind === 'phrase' && x.w === cur.w && x.pi === cur.pi);
     else
       idx = items.findIndex(x => x.kind === 'sent' && x.w === cur.w && x.si === cur.si);
   }
