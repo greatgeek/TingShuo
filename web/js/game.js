@@ -237,6 +237,7 @@ function gameOpenMask() {
 
 function gameClose() {
   const r = GAME.round;
+  gameStopReciteAudio();
   gameRecRelease();
   if (r) {
     clearTimeout(r.qTimer);
@@ -821,11 +822,19 @@ async function gameReciteAudioFetch(lessonID) {
   return GAME.recAudioURL;
 }
 
+let RECITE_RAF = 0;
+
+function gameStopReciteAudio() {
+  if (RECITE_RAF) { cancelAnimationFrame(RECITE_RAF); RECITE_RAF = 0; }
+  if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
+}
+
 async function gamePlayRecite(q) {
   const r = GAME.round;
   const spk = $('g-speaker');
   if (!r) return;
   const qi = r.i;
+  gameStopReciteAudio();
   if (!GAME.recAudioURL || GAME.recAudioLesson !== r.lessonID) {
     // 原声拿不到时用同句注音合成音兜底，保证背诵关可玩
     try {
@@ -853,15 +862,29 @@ async function gamePlayRecite(q) {
       if (GAME.audio !== a) return;
       try { a.currentTime = Math.min(start, Math.max(0, (a.duration || start + 1) - 0.05)); } catch (e) {}
       if (spk) spk.classList.add('playing');
-      try { await playUnlock(a); } catch (e) { if (spk) spk.classList.remove('playing'); }
-    }, { once: true });
-    a.ontimeupdate = () => {
-      if (a.currentTime >= end) {
-        a.pause();
+      try {
+        await playUnlock(a);
+        // timeupdate 只有约 4Hz，会跨进下一句；用逐帧检查精确停在句尾
+        const tick = () => {
+          if (GAME.audio !== a) { RECITE_RAF = 0; return; }
+          if (!a.paused && a.currentTime >= end - 0.02) {
+            a.pause();
+            RECITE_RAF = 0;
+            if (spk) spk.classList.remove('playing');
+            return;
+          }
+          RECITE_RAF = requestAnimationFrame(tick);
+        };
+        cancelAnimationFrame(RECITE_RAF);
+        RECITE_RAF = requestAnimationFrame(tick);
+      } catch (e) {
         if (spk) spk.classList.remove('playing');
       }
+    }, { once: true });
+    a.onended = () => {
+      if (RECITE_RAF) { cancelAnimationFrame(RECITE_RAF); RECITE_RAF = 0; }
+      if (spk) spk.classList.remove('playing');
     };
-    a.onended = () => { if (spk) spk.classList.remove('playing'); };
     a.load();
   } catch (e) {
     if (spk) spk.classList.remove('playing');
@@ -1117,6 +1140,7 @@ async function gameFinish(byTime) {
   const r = GAME.round;
   if (!r || r.finishing) return;
   r.finishing = true;
+  gameStopReciteAudio();
   gameRecRelease();
   clearTimeout(r.qTimer);
   clearTimeout(r.nextTimer);
@@ -1250,6 +1274,7 @@ function gameConfirmExit() {
     clearTimeout(r.nextTimer);
     if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
   }
+  gameStopReciteAudio();
   gameRecRelease();
   $('game-pause').hidden = true;
   $('game-confirm').hidden = false;
@@ -1270,10 +1295,10 @@ function gameOnHidden() {
   const r = GAME.round;
   if (!r || r.finishing || r.paused) return;
   r.paused = true;
+  gameStopReciteAudio();
   gameRecRelease();
   clearTimeout(r.qTimer);
   clearTimeout(r.nextTimer);
-  if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
   $('game-pause').hidden = false;
 }
 
