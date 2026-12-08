@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/ikawaha/kagome/v2/tokenizer"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
@@ -333,6 +334,14 @@ func (h *Handler) Entry(w http.ResponseWriter, r *http.Request) {
 			zh = &c
 		}
 	}
+	// 旧缓存里可能有「同形不同读」的例句（所→所在地），展示前剔掉并回写，避免反复出现
+	if zh != nil {
+		if kept := filterEntryExamples(item, zh.Examples); len(kept) != len(zh.Examples) {
+			zh.Examples = kept
+			cached = len(kept) > 0
+			h.saveZh(ctx, id, hash, zh)
+		}
+	}
 
 	uid := auth.FromContext(ctx)
 	// gen 汇报本次例句补生成的结果，前端据此在例句缺失时展示「重新生成」入口
@@ -548,24 +557,85 @@ func (h *Handler) completeExamples(ctx context.Context, userID string, item Item
 	if os.Getenv("DICT_DEBUG") != "" {
 		fmt.Printf("[dict] complete %s in=%d\n", entryTitle(item), len(examples))
 	}
+	examples = filterEntryExamples(item, examples)
 	if len(examples) == 0 {
 		more, _, _ := h.examplesOnly(ctx, userID, item, senses, 3, nil)
-		examples = mergeExamples(examples, more, 3)
+		examples = filterEntryExamples(item, mergeExamples(examples, more, 3))
 	}
 	for attempt := 0; attempt < 2 && len(examples) < 3; attempt++ {
 		more, _, _ := h.examplesOnly(ctx, userID, item, senses, 3-len(examples), examples)
-		examples = mergeExamples(examples, more, 3)
+		examples = filterEntryExamples(item, mergeExamples(examples, more, 3))
 	}
-	examples = h.verifyExamples(ctx, userID, item, examples)
+	examples = filterEntryExamples(item, h.verifyExamples(ctx, userID, item, examples))
 	if len(examples) < 3 {
 		more, _, _ := h.examplesOnly(ctx, userID, item, senses, 3-len(examples), examples)
-		examples = mergeExamples(examples, more, 3)
-		examples = h.verifyExamples(ctx, userID, item, examples)
+		examples = filterEntryExamples(item, mergeExamples(examples, more, 3))
+		examples = filterEntryExamples(item, h.verifyExamples(ctx, userID, item, examples))
 	}
 	if os.Getenv("DICT_DEBUG") != "" {
 		fmt.Printf("[dict] complete %s out=%d\n", entryTitle(item), len(examples))
 	}
 	return examples
+}
+
+// entryExampleHint 例句必须让目标词按词条读音出现，避免用同形汉字但读音不同的词（所→所在地）。
+func entryExampleHint(item Item) string {
+	surface := displaySurface(item)
+	if surface == "" || len(item.Readings) == 0 || !hasHan(surface) {
+		return ""
+	}
+	r := item.Readings[0]
+	if r == "" || !isKana(r) || r == surface {
+		return ""
+	}
+	return fmt.Sprintf("例句中目标词必须按读音「%s」出现：可直接写假名「%s」；写汉字「%s」时也必须读作「%s」，不要使用含相同汉字但读音不同的词（例如目标是「所（ところ）」时不能写「所在地（しょざいち）」「住所（じゅうしょ）」）。\n", r, r, surface, r)
+}
+
+// entryExampleOK 例句里必须真的出现词条本身（汉字表记、读音假名或活用形），
+// 挡住「同形不同读」：查 所（ところ）却只写 所在地（しょざいち）。
+func entryExampleOK(item Item, jp string) bool {
+	tok := dictTokenizer()
+	if tok == nil {
+		return true
+	}
+	kanji := map[string]bool{}
+	kana := map[string]bool{}
+	for _, f := range item.Forms {
+		if f.Kind == "k" && f.Text != "" {
+			kanji[f.Text] = true
+		}
+	}
+	if len(kanji) == 0 {
+		return true // 假名词条不存在同形异读
+	}
+	for _, r := range item.Readings {
+		if r != "" && isKana(r) {
+			kana[r] = true
+		}
+	}
+	for _, t := range tok.Tokenize(jp) {
+		if t.ID == tokenizer.BosEosID || t.Surface == "" {
+			continue
+		}
+		bf, _ := t.BaseForm()
+		if kanji[t.Surface] || (bf != "" && kanji[bf]) {
+			return true
+		}
+		if kana[t.Surface] || (bf != "" && kana[bf]) {
+			return true
+		}
+	}
+	return false
+}
+
+func filterEntryExamples(item Item, list []zhExample) []zhExample {
+	out := make([]zhExample, 0, len(list))
+	for _, ex := range list {
+		if entryExampleOK(item, ex.Jp) {
+			out = append(out, ex)
+		}
+	}
+	return out
 }
 
 // examplesOnly 预翻词条只有中文义项，首次打开时只补例句。
@@ -585,6 +655,7 @@ func (h *Handler) examplesOnly(ctx context.Context, userID string, item Item, se
 		}
 	}
 	b.WriteString(fmt.Sprintf("请再给 %d 个自然、常用的日语例句（每句 ≤ 35 字），覆盖主要义项，并附准确中文翻译；必须是地道日语，不要混入英文或中文词，也不要用具体人名、地名。\n", need) +
+		entryExampleHint(item) +
 		"只输出 JSON：{\"examples\":[{\"jp\":\"...\",\"zh\":\"...\"}]}")
 	start := time.Now()
 	content, pt, ct, err := h.client.ChatJSONNoThinking(ctx, b.String())
@@ -631,6 +702,7 @@ func detailPrompt(item Item, sensesRaw []byte) string {
 		"生僻、古语义项可省略；带领域标注的义项要保留领域（如【相扑】），不要按字面硬译。pos 用中文词性。\n" +
 		"2. examples：必须给满 3 个自然、常用的日语例句（每句 ≤ 35 字），覆盖主要义项，并附准确中文翻译；" +
 		"例句中要用到该词（可用活用形），必须是地道日语，不要混入英文或中文词（「公寓」应写「アパート」），也不要用具体人名、地名。\n" +
+		entryExampleHint(item) +
 		"3. 不要输出解释、假名注音或 Markdown。\n" +
 		"只输出 JSON：{\"senses\":[{\"pos\":\"名词\",\"zh\":[\"房间\",\"屋子\"]}]," +
 		"\"examples\":[{\"jp\":\"部屋を掃除しました。\",\"zh\":\"打扫了房间。\"}]}")
@@ -788,8 +860,11 @@ func (h *Handler) verifyExamples(ctx context.Context, userID string, item Item, 
 		"①不是自然、地道的日语，或混入了中文/英文（含简体中文专用字，如 这、们、说、时、做）；\n" +
 		"②与词条含义不符，或句子里根本没有用到该词（含活用形）；\n" +
 		"③中文翻译与日语句子意思不符；\n" +
-		"④出现中文或外国的人名、地名等专有名词。\n" +
-		"只标出明显有问题的句子，不确定是否合格的一律视为合格。\n" +
+		"④出现中文或外国的人名、地名等专有名词。\n")
+	if entryExampleHint(item) != "" {
+		b.WriteString("⑤例句里目标词的读音与词条读音不符（例如目标是「所（ところ）」却写成「所在地（しょざいち）」）。\n")
+	}
+	b.WriteString("只标出明显有问题的句子，不确定是否合格的一律视为合格。\n" +
 		"只输出有问题的序号 JSON，如 {\"bad\":[2]}；全部合格输出 {\"bad\":[]}。不要解释。")
 	start := time.Now()
 	content, pt, ct, err := h.client.ChatJSONNoThinking(ctx, b.String())
