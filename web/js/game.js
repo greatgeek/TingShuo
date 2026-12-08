@@ -19,7 +19,7 @@ const GAME_META = {
   spell: { title: '假名拼写', desc: '听音或看词义，用假名键盘逐字拼出读音；真输出。' },
   sentence: { title: '语法拼句', desc: '把打乱的词块排成一句话；错一次给提示，错两次看原句。' },
   clip: { title: '原声听力', desc: '播放影视/词原声，选出句子里出现的词；练真实语速。' },
-  recite: { title: '课文背诵', desc: '听本课原声，整句背出来；练习可自评，挑战用麦克风评分。' },
+  recite: { title: '课文背诵', desc: '听本课原声，整句背出来；背诵关不限时，可自评或用麦克风评分。' },
   revenge: { title: '复仇局', desc: '只考本局错题，20 秒。' },
 };
 
@@ -287,7 +287,7 @@ async function gameStart(game, opts = {}) {
       ? (diff === 'easy' ? 99 : diff === 'normal' ? 1 : 0)
       : game === 'clip' ? 1 : 0;
   GAME.round = {
-    game, diff, timed: opts.revenge ? true : GAME.timed, revenge: !!opts.revenge,
+    game, diff, timed: game === 'recite' ? false : (opts.revenge ? true : GAME.timed), revenge: !!opts.revenge,
     questions: qs, i: 0, results: [], correct: 0, combo: 0, maxCombo: 0,
     answered: false, paused: false, finishing: false,
     timeLeft: opts.revenge ? 20 : (game === 'sentence' || game === 'recite' ? 90 : 60),
@@ -310,7 +310,11 @@ async function gameStart(game, opts = {}) {
 
 function gameStartTimer() {
   const r = GAME.round;
-  if (!r || !r.timed) { $('game-timer').textContent = '练习'; $('game-timer').classList.remove('low'); return; }
+  if (!r || !r.timed) {
+    $('game-timer').textContent = r && r.game === 'recite' ? '不限时' : '练习';
+    $('game-timer').classList.remove('low');
+    return;
+  }
   gameUpdateTimer();
   r.roundTimer = setInterval(() => {
     if (!GAME.round || GAME.round.paused || GAME.round.finishing) return;
@@ -326,7 +330,7 @@ function gameStartTimer() {
 function gameUpdateTimer() {
   const r = GAME.round;
   if (!r) return;
-  if (!r.timed) { $('game-timer').textContent = '练习'; return; }
+  if (!r.timed) { $('game-timer').textContent = r.game === 'recite' ? '不限时' : '练习'; return; }
   const sec = Math.max(0, Math.ceil(r.timeLeft));
   $('game-timer').textContent = sec + 's';
   $('game-timer').classList.toggle('low', sec <= 10);
