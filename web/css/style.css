@@ -1939,6 +1939,9 @@ body.nb-playing #sc-notebook { padding-bottom: 92px; }
 
 /* ===== 窄屏 ===== */
 @media (max-width: 520px) {
+  /* 多一个知识关联图标后，三列网格在手机上会挤到品牌印章；窄屏隐藏品牌，导航占满左侧 */
+  header { grid-template-columns: 1fr auto; gap: 6px; }
+  .brand { display: none; }
   header .s { display: none; }
   .hero-date .bignum { font-size: 27px; }
   .nb-play-group { margin-left: 0; }
