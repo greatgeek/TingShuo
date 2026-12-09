@@ -2347,6 +2347,10 @@ body.nb-playing #sc-notebook { padding-bottom: 92px; }
 .rec-btn:hover { background: rgba(255, 255, 255, .2); }
 .rec-btn.main { flex: 1; background: var(--accent); border-color: transparent; font-size: 16px; font-weight: 700; }
 .rec-btn.main:hover { background: #C64B35; }
+.rec-btn.rec-loop { display: inline-flex; align-items: center; gap: 4px; padding: 0 9px; }
+.rec-btn.rec-loop svg { width: 14px; height: 14px; }
+.rec-btn.rec-loop b { font-size: 11px; font-weight: 600; }
+.rec-btn.rec-loop.on { border-color: rgba(233, 201, 168, .65); color: #E9C9A8; }
 .rec-ctrls select {
   margin-left: auto; width: auto; padding: 6px 8px;
   border-radius: 9px; border: 1px solid rgba(255, 255, 255, .18);

@@ -690,6 +690,10 @@
     <div class="rec-player" id="rec-player" hidden>
       <div class="rec-bar"><div id="rec-bar-fill"></div></div>
       <div class="rec-ctrls">
+        <button class="rec-btn rec-loop" id="rec-loop-btn" title="播放设置" aria-label="播放设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          <b id="rec-loop-num">1</b>
+        </button>
         <button class="rec-btn" id="rec-prev" aria-label="上一句">⏮</button>
         <button class="rec-btn main" id="rec-play" aria-label="播放">▶</button>
         <button class="rec-btn" id="rec-repeat" aria-label="重播本句">↻</button>
@@ -806,6 +810,21 @@
     <div class="row2">
       <button class="btn accent" id="cfg-save">保存</button>
       <button class="btn ghost" id="cfg-cancel">取消</button>
+    </div>
+  </div>
+</div>
+<div class="picker-mask nb-cfg-mask" id="rec-loop-mask" style="display:none">
+  <div class="picker card nb-cfg">
+    <h2>播放设置</h2>
+    <p class="nb-cfg-sub">连听模式播完整课后，从头再播</p>
+    <section class="cfg-group">
+      <div class="cfg-group-title">循环</div>
+      <label class="cfg-loop" style="margin-top:12px">本课循环次数<input type="number" id="rec-loop-input" min="1" max="99" value="1"><span class="cfg-unit">遍</span></label>
+      <p class="hint" style="margin:10px 0 12px">从当前句开始算第 1 遍；播到课末后自动从头开始，达到次数后停止。</p>
+    </section>
+    <div class="row2">
+      <button class="btn accent" id="rec-loop-save">保存</button>
+      <button class="btn ghost" id="rec-loop-cancel">取消</button>
     </div>
   </div>
 </div>

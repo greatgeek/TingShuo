@@ -6258,6 +6258,11 @@ let REC_IDX = 0;
 let REC_MODE = 'read';
 let REC_REVEAL = false;
 let REC_RATE = parseFloat(localStorage.getItem('ts_rec_rate') || '1') || 1;
+let REC_LOOP = (() => {
+  const v = parseInt(localStorage.getItem('ts_rec_loop') || '1', 10);
+  return Math.min(99, Math.max(1, v || 1));
+})();
+let REC_LOOP_N = 0; // 连听循环：本轮已播完的遍数
 let REC_AUDIO = null, REC_AUDIO_LESSON = null, REC_AUDIO_URL = '';
 let REC_AUDIO_P = null, REC_AUDIO_P_ID = null;
 let REC_STOP_AT = null;    // 秒；null = 连续播放
@@ -6308,7 +6313,7 @@ const REC_DESC = {
   read: '点任意一句从头播放，句末自动停；点 ↻ 重听本句。',
   recite: '先听一句，再凭首字提示回忆整句。想不起来可看答案，背完点「会背了」。',
   dict: '听整句，输入日语原文后按回车检查。汉字写对或假名读音写对都算通过。',
-  listen: '整段连续播放，当前句自动高亮。手动滚动页面会暂停跟随，点播放恢复。',
+  listen: '整段连续播放，当前句自动高亮；播放条左侧可设置本课循环次数。手动滚动页面会暂停跟随，点播放恢复。',
   role: '选一个角色：对方台词自动播放；轮到你时只给首字提示，说完点「接上了」。双方合说的句子自动播放。',
   cloze: '先看全文背一遍；每背对一次就多遮住一些词，最后只剩首字假名。点遮住的词可以偷看，但会掉一颗星。',
   zh2jp: '只看中文，先出声说出日语；卡住时按提示逐级加码：首字 → 每词首字 → 关键词 → 全句。',
@@ -6318,6 +6323,47 @@ const REC_DESC = {
 function recFmt(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function recUpdateLoopBtn() {
+  const n = $('rec-loop-num');
+  if (n) n.textContent = String(REC_LOOP);
+  const b = $('rec-loop-btn');
+  if (b) {
+    b.classList.toggle('on', REC_LOOP > 1);
+    b.title = '播放设置：本课循环 ' + REC_LOOP + ' 遍';
+  }
+}
+function openRecLoop() {
+  $('rec-loop-input').value = REC_LOOP;
+  $('rec-loop-mask').style.display = 'flex';
+}
+function saveRecLoop() {
+  const v = Math.min(99, Math.max(1, parseInt($('rec-loop-input').value, 10) || 1));
+  REC_LOOP = v;
+  REC_LOOP_N = 0;
+  localStorage.setItem('ts_rec_loop', String(v));
+  $('rec-loop-mask').style.display = 'none';
+  recUpdateLoopBtn();
+  toast('已保存：本课循环 ' + v + ' 遍');
+}
+// 连听循环：课末回到第一句续播；本遍未到设定次数返回 true，否则归零返回 false。
+function recTryLoop(a) {
+  const more = REC_MODE === 'listen' && REC_LOOP > 1 && REC_LOOP_N + 1 < REC_LOOP;
+  if (!more) {
+    if (REC_MODE === 'listen') { REC_LOOP_N = 0; recUpdateLoopBtn(); }
+    return false;
+  }
+  REC_LOOP_N++;
+  syncRecPlayBtn();
+  setTimeout(() => {
+    if (!REC || REC_AUDIO !== a) return;
+    REC_IDX = 0;
+    recSavePos();
+    recHighlight(0, true);
+    a.currentTime = REC.lines[0].start_ms / 1000;
+    playUnlock(a).catch(() => toast('播放失败，请点播放继续'));
+  }, 0);
+  return true;
 }
 function recTitle(x) {
   const t = x.title || '';
@@ -6706,6 +6752,7 @@ async function recAudio() {
     a.addEventListener('ended', () => {
       if (REC_AUDIO !== a) return;
       REC_STOP_AT = null;
+      if (recTryLoop(a)) return;
       syncRecPlayBtn();
       recStopLoop();
       if (REC_MODE === 'role') recRoleAfterLine();
@@ -6787,6 +6834,7 @@ async function recPlayAt(idx, continuous, silent) {
   if (!REC) return;
   idx = Math.max(0, Math.min(REC.lines.length - 1, idx));
   REC_IDX = idx;
+  REC_LOOP_N = 0;
   REC_FOLLOW = true;
   recSavePos();
   if (REC_MODE === 'read' || REC_MODE === 'listen') recHighlight(idx, true);
@@ -6826,6 +6874,7 @@ async function recToggle() {
   if (!REC) return;
   if (REC_AUDIO && !REC_AUDIO.paused) { REC_AUDIO.pause(); return; }
   if (REC_MODE === 'listen') {
+    if (REC_AUDIO && REC_AUDIO.ended) { REC_LOOP_N = 0; recPlayAt(0, true); return; }
     if (REC_AUDIO && REC_AUDIO.currentTime > 0 && !REC_AUDIO.ended) {
       REC_STOP_AT = null;
       REC_FOLLOW = true;
@@ -6904,6 +6953,8 @@ async function openRec(id, opts = {}) {
   const saved = parseInt(localStorage.getItem('ts_rec_pos_' + id) || '0', 10);
   const idx = REC.lines.findIndex(l => l.line_no === (opts.lineNo || saved));
   REC_IDX = idx >= 0 ? idx : 0;
+  REC_LOOP_N = 0;
+  recUpdateLoopBtn();
   REC_REVEAL = false;
   REC_DICT_TRIES = 0;
   REC_DICT_LOCK = false;
@@ -7285,6 +7336,7 @@ function renderRecLines() {
 function setRecMode(mode) {
   if (!REC) return;
   REC_MODE = mode;
+  REC_LOOP_N = 0;
   REC_REVEAL = false;
   REC_DICT_TRIES = 0;
   REC_DICT_LOCK = false;
@@ -9492,6 +9544,11 @@ $('rec-rate').onchange = e => {
   localStorage.setItem('ts_rec_rate', String(REC_RATE));
   if (REC_AUDIO) REC_AUDIO.playbackRate = REC_RATE;
 };
+$('rec-loop-btn').onclick = openRecLoop;
+$('rec-loop-save').onclick = saveRecLoop;
+$('rec-loop-cancel').onclick = () => { $('rec-loop-mask').style.display = 'none'; };
+$('rec-loop-mask').onclick = e => { if (e.target.id === 'rec-loop-mask') $('rec-loop-mask').style.display = 'none'; };
+recUpdateLoopBtn();
 $('rec-list').addEventListener('click', e => {
   const el = e.target.closest('.rec-item');
   if (el) openRec(el.dataset.id);
