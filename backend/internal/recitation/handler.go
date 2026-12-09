@@ -28,13 +28,15 @@ func NewHandler(pool *pgxpool.Pool, store *storage.Client) *Handler {
 }
 
 type lessonItem struct {
-	ID            string `json:"id"`
-	LessonNo      int    `json:"lesson_no"`
-	Title         string `json:"title"`
-	DurationMS    int    `json:"duration_ms"`
-	LineCount     int    `json:"line_count"`
-	RecitedCount  int    `json:"recited_count"`
-	DictCount     int    `json:"dict_count"`
+	ID             string `json:"id"`
+	LessonNo       int    `json:"lesson_no"`
+	Title          string `json:"title"`
+	DurationMS     int    `json:"duration_ms"`
+	LineCount      int    `json:"line_count"`
+	RecitedCount   int    `json:"recited_count"`
+	DictCount      int    `json:"dict_count"`
+	ListenMastered int    `json:"listen_mastered"`
+	ReciteMastered int    `json:"recite_mastered"`
 }
 
 // List GET /recitation/lessons：课文本列表（含当前用户的背诵/听写进度）。
@@ -43,7 +45,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.pool.Query(r.Context(), `
 		SELECT l.id, l.lesson_no, l.title, l.duration_ms,
 		       (SELECT count(*) FROM recitation_line rl WHERE rl.lesson_id = l.id),
-		       COALESCE(p.recited, 0), COALESCE(p.dict, 0)
+		       COALESCE(p.recited, 0), COALESCE(p.dict, 0),
+		       COALESCE(tr.listen_mastered, 0), COALESCE(tr.recite_mastered, 0)
 		FROM recitation_lesson l
 		LEFT JOIN (
 			SELECT lesson_id,
@@ -52,6 +55,13 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			FROM recitation_progress WHERE user_id = $1
 			GROUP BY lesson_id
 		) p ON p.lesson_id = l.id
+		LEFT JOIN (
+			SELECT lesson_id,
+			       count(*) FILTER (WHERE listen_level >= 2) AS listen_mastered,
+			       count(*) FILTER (WHERE recite_level >= 2) AS recite_mastered
+			FROM recitation_train WHERE user_id = $1
+			GROUP BY lesson_id
+		) tr ON tr.lesson_id = l.id
 		ORDER BY l.sort_order, l.lesson_no`, userID)
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
@@ -62,7 +72,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var it lessonItem
 		if err := rows.Scan(&it.ID, &it.LessonNo, &it.Title, &it.DurationMS,
-			&it.LineCount, &it.RecitedCount, &it.DictCount); err != nil {
+			&it.LineCount, &it.RecitedCount, &it.DictCount, &it.ListenMastered, &it.ReciteMastered); err != nil {
 			httpx.Err(w, httpx.Internal(err.Error()))
 			return
 		}
@@ -84,6 +94,9 @@ type lineItem struct {
 	Recited     bool            `json:"recited"`
 	DictOK      bool            `json:"dict_ok"`
 	DictReading bool            `json:"dict_reading"`
+	ListenLevel int             `json:"listen_level"`
+	ReciteLevel int             `json:"recite_level"`
+	Pending     bool            `json:"pending"`
 }
 
 // Detail GET /recitation/lessons/{id}：课文行（含振り仮名与当前用户逐行进度）。
@@ -100,10 +113,13 @@ func (h *Handler) Detail(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.pool.Query(r.Context(), `
 		SELECT rl.id, rl.line_no, rl.start_ms, rl.end_ms, rl.text, rl.translation, rl.ruby_tokens,
 		       rl.speakers, rl.scene,
-		       (p.recited_at IS NOT NULL), (p.dict_ok_at IS NOT NULL), (p.dict_reading_at IS NOT NULL)
+		       (p.recited_at IS NOT NULL), (p.dict_ok_at IS NOT NULL), (p.dict_reading_at IS NOT NULL),
+		       COALESCE(t.listen_level, 0), COALESCE(t.recite_level, 0), COALESCE(t.pending, false)
 		FROM recitation_line rl
 		LEFT JOIN recitation_progress p
 		  ON p.lesson_id = rl.lesson_id AND p.line_no = rl.line_no AND p.user_id = $2
+		LEFT JOIN recitation_train t
+		  ON t.lesson_id = rl.lesson_id AND t.line_no = rl.line_no AND t.user_id = $2
 		WHERE rl.lesson_id = $1
 		ORDER BY rl.line_no`, lessonID, userID)
 	if err != nil {
@@ -116,7 +132,8 @@ func (h *Handler) Detail(w http.ResponseWriter, r *http.Request) {
 		var it lineItem
 		var ruby, speakers []byte
 		if err := rows.Scan(&it.ID, &it.LineNo, &it.StartMS, &it.EndMS, &it.Text,
-			&it.Translation, &ruby, &speakers, &it.Scene, &it.Recited, &it.DictOK, &it.DictReading); err != nil {
+			&it.Translation, &ruby, &speakers, &it.Scene, &it.Recited, &it.DictOK, &it.DictReading,
+			&it.ListenLevel, &it.ReciteLevel, &it.Pending); err != nil {
 			httpx.Err(w, httpx.Internal(err.Error()))
 			return
 		}
@@ -136,6 +153,12 @@ func (h *Handler) Detail(w http.ResponseWriter, r *http.Request) {
 		}
 		if l.DictOK || l.DictReading {
 			lesson.DictCount++
+		}
+		if l.ListenLevel >= 2 {
+			lesson.ListenMastered++
+		}
+		if l.ReciteLevel >= 2 {
+			lesson.ReciteMastered++
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"lesson": lesson, "lines": lines})

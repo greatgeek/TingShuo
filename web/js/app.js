@@ -52,7 +52,7 @@ const NAV_PARENT = {
   home: null, login: null,
   create: 'home', learn: 'home', review: 'home',
   library: 'home', wordstudy: 'home', notebook: 'home', nbres: 'home',
-  recite: 'home', 'recite-play': 'recite', 'listen-play': 'recite',
+  recite: 'home', 'recite-play': 'recite', 'listen-play': 'recite', train: 'recite',
   grammar: 'home', quiz: 'grammar',
   study: 'home',
   aiask: 'notebook',
@@ -85,6 +85,7 @@ function applyScreen(name) {
   if (CUR_SCREEN === 'dict' && name !== 'dict') wsStopAudio();
   if (CUR_SCREEN === 'recite-play' && name !== 'recite-play') recLeave();
   if (CUR_SCREEN === 'listen-play' && name !== 'listen-play') lisLeave();
+  if (CUR_SCREEN === 'train' && name !== 'train') trainLeave();
   assocClose(); // 联想悬浮卡片不属于任何屏，切屏时收起
   CUR_SCREEN = name;
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
@@ -314,6 +315,7 @@ async function afterLogin() {
   await loadReviewPool();
   await loadWordOrigins();
   await loadHome();
+  try { trainRefreshHome(); } catch (e) {}
 }
 
 // 片假名外来语原形：登录后拉一次全量缓存，生词本/影视本/背词/查词共用。
@@ -6911,6 +6913,7 @@ function recRenderList() {
       </div>
       <div class="rec-stat"><span>背诵</span><div class="track"><i class="recited" style="width:${pctR}%"></i></div><span>${it.recited_count}/${it.line_count}</span></div>
       <div class="rec-stat"><span>听写</span><div class="track"><i class="dict" style="width:${pctD}%"></i></div><span>${it.dict_count}/${it.line_count}</span></div>
+      <div class="lib-meta" style="margin-top:6px">训练：听懂 ${it.listen_mastered || 0}/${it.line_count} · 背出 ${it.recite_mastered || 0}/${it.line_count}</div>
     </button>`;
   }).join('');
   $('rec-list-hint').textContent = '进度按行记在账号里，换设备登录也会同步。';
@@ -7016,14 +7019,19 @@ let LIS_MODE = {};       // section_no → {answers, submitted, showZh}
 let REC_TAB = localStorage.getItem('ts_rec_tab') || 'text';
 
 function setRecTab(tab) {
-  REC_TAB = tab === 'listen' ? 'listen' : 'text';
+  REC_TAB = tab === 'listen' || tab === 'train' ? tab : 'text';
   localStorage.setItem('ts_rec_tab', REC_TAB);
   document.querySelectorAll('#rec-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === REC_TAB));
   $('rec-list').hidden = REC_TAB !== 'text';
   $('lis-list').hidden = REC_TAB !== 'listen';
+  const trainBox = $('train-list');
+  if (trainBox) trainBox.hidden = REC_TAB !== 'train';
+  if (REC_TAB === 'train') trainRenderTab();
   $('rec-list-hint').textContent = REC_TAB === 'listen'
     ? '听力素材按大题切段播放，作答记录按账号同步。'
-    : '进度按行记在账号里，换设备登录也会同步。';
+    : REC_TAB === 'train'
+      ? '每天 5 句新句 + 到期复习；听懂与背出分开记，自评不计入掌握。'
+      : '进度按行记在账号里，换设备登录也会同步。';
 }
 function lisRenderList() {
   const box = $('lis-list');
@@ -7321,15 +7329,537 @@ $('lis-sections') && $('lis-sections').addEventListener('click', e => {
   if (line) lisPlayLine(+line.dataset.sec, +line.dataset.start, +line.dataset.end);
 });
 
+// ===== 听力+背诵 今日训练 =====
+const TRAIN = {
+  items: [], i: 0, line: null, qIndex: 0, qRes: [], answered: false,
+  startedAt: 0, hint: 0, attempt: 0, audio: null, raf: 0, audioCache: new Map(),
+  rec: null, stream: null, chunks: [], timer: 0, tick: 0, t0: 0,
+  stats: { listenOk: 0, reciteOk: 0, pending: 0 },
+};
+
+function trainLessonHint() {
+  try {
+    if (typeof REC !== 'undefined' && REC && REC.lesson && REC.lesson.lesson_no) return REC.lesson.lesson_no;
+  } catch (e) {}
+  let dir = '';
+  try { dir = (typeof NB_CURDIR !== 'undefined' && NB_CURDIR) || ''; } catch (e) {}
+  dir = dir || localStorage.getItem('ts_nb_dir') || '';
+  let m = String(dir).match(/-L(\d+)(?:-|$)/);
+  if (m) return parseInt(m[1], 10);
+  dir = localStorage.getItem('ts_game_dir') || '';
+  m = String(dir).match(/-L(\d+)(?:-|$)/);
+  return m ? parseInt(m[1], 10) : 0;
+}
+function trainAPI(path) {
+  const n = trainLessonHint();
+  return path + (n > 0 ? (path.indexOf('?') >= 0 ? '&' : '?') + 'lesson_no=' + n : '');
+}
+
+function trainStopAudio() {
+  if (TRAIN.raf) { cancelAnimationFrame(TRAIN.raf); TRAIN.raf = 0; }
+  if (TRAIN.audio) { const a = TRAIN.audio; TRAIN.audio = null; try { a.pause(); } catch (e) {} }
+}
+function trainLeave() {
+  trainStopAudio();
+  trainRecRelease();
+}
+
+async function trainRefreshHome() {
+  if (!TOKEN) return;
+  let s = null;
+  try { s = await api(trainAPI('/training/summary')); } catch (e) { return; }
+  const due = Math.min(4, s.due_count || 0), nw = s.new_count || 0;
+  const desc = $('train-home-desc');
+  if (desc) {
+    desc.textContent = due + nw
+      ? `今日训练：复习 ${due} 句 · 新 ${nw} 句（约 15 分钟）`
+      : '今天的训练已完成，明天再来';
+  }
+  const tab = $('train-list');
+  if (tab && !tab.hidden) trainRenderTab(s);
+}
+
+function trainRenderTab(s) {
+  const box = $('train-list');
+  if (!box) return;
+  if (!s) {
+    api(trainAPI('/training/summary')).then(x => trainRenderTab(x)).catch(e => {
+      box.innerHTML = '<p class="hint">加载失败：' + esc(e.message) + '</p>';
+    });
+    return;
+  }
+  const due = Math.min(4, s.due_count || 0), nw = s.new_count || 0;
+  const total = due + nw;
+  box.innerHTML = `<div class="card train-card">
+    <div class="train-kicker">今日训练</div>
+    <div class="train-stats">
+      <div><b>${due}</b>到期复习</div>
+      <div><b>${nw}</b>新句</div>
+    </div>
+    <p class="hint">${s.lesson_title ? esc(s.lesson_title) : '课文'} · 盲听 → 关键词 → 核对 → 跟读 → 遮文背</p>
+    ${total
+      ? '<button class="btn accent" id="train-start-btn" type="button" style="margin-top:12px">开始今日训练</button>'
+      : '<p class="hint">今天没有待练内容，明天再来。</p>'}
+    <p class="hint">自评不计入「背出」；识别有误可以标待复核，次日再测。</p>
+  </div>`;
+  const b = $('train-start-btn');
+  if (b) b.onclick = goTraining;
+}
+
+async function goTraining() {
+  try { stopPlay(); } catch (e) {}
+  try { clipStopAll(); } catch (e) {}
+  try { nbPlayStop(); } catch (e) {}
+  trainStopAudio();
+  go('train');
+  $('train-step').textContent = '—';
+  $('train-sub').textContent = '正在准备今日训练…';
+  $('train-bar-fill').style.width = '0%';
+  $('train-body').innerHTML = '<div class="card"><p class="hint">正在准备今日训练…</p></div>';
+  try {
+    const d = await api(trainAPI('/training/today'));
+    TRAIN.items = d.items || [];
+    TRAIN.i = 0;
+    TRAIN.startedAt = Date.now();
+    TRAIN.stats = { listenOk: 0, reciteOk: 0, pending: 0 };
+    if (!TRAIN.items.length) {
+      $('train-title').textContent = '今日训练';
+      $('train-sub').textContent = '';
+      $('train-step').textContent = '完成';
+      $('train-body').innerHTML = '<div class="card train-empty"><p class="hint">今天的训练已经完成，明天再来。</p><button class="btn ghost" id="train-empty-back" type="button">回首页</button></div>';
+      $('train-empty-back').onclick = () => go('home');
+      return;
+    }
+    trainStartItem();
+  } catch (e) {
+    $('train-sub').textContent = '';
+    $('train-body').innerHTML = `<div class="card"><p class="err" style="display:block">加载失败：${esc(e.message)}</p></div>`;
+  }
+}
+
+function trainStartItem() {
+  const it = TRAIN.items[TRAIN.i];
+  if (!it) { trainDone(false); return; }
+  if (TRAIN.i > 0 && Date.now() - TRAIN.startedAt > 15 * 60 * 1000) { trainDone(true); return; }
+  TRAIN.line = it;
+  TRAIN.qIndex = 0;
+  TRAIN.qRes = [];
+  TRAIN.answered = false;
+  TRAIN.hint = 0;
+  TRAIN.attempt = 0;
+  $('train-title').textContent = '今日训练';
+  $('train-step').textContent = `第 ${TRAIN.i + 1}/${TRAIN.items.length} 句`;
+  $('train-sub').textContent = `${it.lesson_title || ''} · 第 ${it.line_no} 句 · ${it.kind === 'due' ? '复习' : '新句'}`;
+  $('train-bar-fill').style.width = Math.round(TRAIN.i / TRAIN.items.length * 100) + '%';
+  trainRenderListen();
+}
+
+function trainRenderListen() {
+  const it = TRAIN.line;
+  const qs = it.questions || [];
+  if (!qs.length) { trainListenDone(); return; }
+  const q = qs[TRAIN.qIndex];
+  TRAIN.answered = false;
+  $('train-body').innerHTML = `<div class="card train-card">
+    <div class="train-kicker">盲听 · 第 ${TRAIN.qIndex + 1}/${qs.length} 题 · 先别看原文</div>
+    <div class="train-q">${esc(q.prompt)}</div>
+    <div class="train-opts" id="train-opts">${q.options.map((o, i) => `<button class="train-opt" type="button" data-i="${i}">${esc(o)}</button>`).join('')}</div>
+    <div class="train-actions"><button class="btn ghost" id="train-replay" type="button">重听这句</button></div>
+    <div class="train-feedback" id="train-fb"></div>
+  </div>`;
+  $('train-replay').onclick = () => trainPlayLineOnce(it);
+  document.querySelectorAll('#train-opts .train-opt').forEach(b => {
+    b.onclick = () => trainAnswer(parseInt(b.dataset.i, 10));
+  });
+  trainPlayLineOnce(it);
+}
+
+function trainAnswer(idx) {
+  if (TRAIN.answered) return;
+  const it = TRAIN.line, qs = it.questions, q = qs[TRAIN.qIndex];
+  if (!q) return;
+  TRAIN.answered = true;
+  const ok = idx === q.answer;
+  TRAIN.qRes.push({ kind: q.kind, ok, critical: !!q.critical });
+  document.querySelectorAll('#train-opts .train-opt').forEach((b, i) => {
+    b.disabled = true;
+    if (i === q.answer) b.classList.add('correct');
+    if (i === idx && !ok) b.classList.add('wrong');
+  });
+  const fb = $('train-fb');
+  if (fb) {
+    fb.textContent = ok ? '对' : '答案是：' + q.options[q.answer];
+    fb.className = 'train-feedback ' + (ok ? 'ok' : 'bad');
+  }
+  setTimeout(() => {
+    TRAIN.qIndex++;
+    if (TRAIN.qIndex >= qs.length) trainListenDone();
+    else trainRenderListen();
+  }, ok ? 650 : 1200);
+}
+
+function trainListenDone() {
+  const qs = TRAIN.line.questions || [];
+  if (!qs.length) { trainReveal(false, 0, false); return; }
+  const meaning = TRAIN.qRes.find(x => x.kind === 'meaning');
+  const kws = TRAIN.qRes.filter(x => x.kind === 'keyword');
+  const kwWrong = kws.filter(x => !x.ok).length;
+  const critWrong = kws.some(x => x.critical && !x.ok);
+  const passed = (!meaning || meaning.ok) && kwWrong <= 1 && !critWrong;
+  if (passed) TRAIN.stats.listenOk++;
+  trainPost('listen', passed).catch(() => {});
+  trainReveal(passed, kwWrong, critWrong);
+}
+
+function trainReveal(passed, kwWrong, critWrong) {
+  const it = TRAIN.line;
+  const jp = rubyHTML(it.ruby) || esc(it.text);
+  $('train-body').innerHTML = `<div class="card train-card">
+    <div class="train-kicker">核对原文</div>
+    <div class="train-jp">${jp}</div>
+    <div class="train-zh">${esc(it.translation || '')}</div>
+    <div class="train-feedback ${passed ? 'ok' : 'bad'}">${passed ? '这一段听懂了' :
+      critWrong ? '关键信息（数字/否定/句尾）没抓住' :
+      kwWrong > 1 ? '关键词漏了 ' + kwWrong + ' 个' : '大意没对上'}</div>
+    <div class="train-actions">
+      <button class="btn ghost" id="train-read" type="button">跟读 2 遍</button>
+      <button class="btn accent" id="train-rec" type="button">遮文背</button>
+      <button class="btn ghost" id="train-skip" type="button">先跳过（不计）</button>
+    </div>
+    <div class="train-recstate" id="train-read-state"></div>
+  </div>`;
+  $('train-read').onclick = async () => {
+    const b = $('train-read'); b.disabled = true;
+    const st = $('train-read-state'); if (st) st.textContent = '跟读中…';
+    await trainPlayLineOnce(it);
+    await new Promise(r => setTimeout(r, 320));
+    await trainPlayLineOnce(it);
+    if (st) st.textContent = '跟读完成，可以开始背了';
+    b.disabled = false;
+  };
+  $('train-rec').onclick = trainReciteStart;
+  $('train-skip').onclick = () => {
+    TRAIN.stats.pending++;
+    trainPost('recite', false, { self: true }).catch(() => {});
+    trainReciteDone(true);
+  };
+}
+
+function trainReciteStart() {
+  const it = TRAIN.line;
+  TRAIN.hint = 0;
+  TRAIN.attempt = 0;
+  $('train-body').innerHTML = `<div class="card train-card">
+    <div class="train-kicker">遮文背 · 只看中文，把整句说出来</div>
+    <div class="train-zh" style="font-size:15px">${esc(it.translation || '')}</div>
+    <div class="train-recstate">${it.speakers && it.speakers.length ? '说话人：' + esc(it.speakers.join('、')) : '把整句完整说出来'}</div>
+    <button class="train-mic" id="train-mic" type="button" aria-label="开始背诵录音">${SVG_MIC}</button>
+    <div class="train-recstate" id="train-recstate">点麦克风开始背（最多 15 秒）</div>
+    <div class="train-hint" id="train-hint" hidden></div>
+    <div class="train-feedback" id="train-fb"></div>
+    <div class="train-actions">
+      <button class="btn ghost" id="train-hint-btn" type="button">提示</button>
+      <button class="btn ghost" id="train-replay2" type="button">重听原声</button>
+      <button class="btn ghost" id="train-noself" type="button">不计，先过</button>
+    </div>
+  </div>`;
+  $('train-mic').onclick = () => {
+    if (TRAIN.rec && TRAIN.rec.state === 'recording') trainRecStop();
+    else trainRecStart();
+  };
+  $('train-hint-btn').onclick = trainHint;
+  $('train-replay2').onclick = () => trainPlayLineOnce(it);
+  $('train-noself').onclick = () => {
+    TRAIN.stats.pending++;
+    trainPost('recite', false, { self: true }).catch(() => {});
+    trainReciteDone(true);
+  };
+}
+
+function trainHasKanji(s) {
+  for (const ch of String(s || '')) {
+    if (/[\u4e00-\u9fff々]/.test(ch)) return true;
+  }
+  return false;
+}
+
+function trainHint() {
+  const it = TRAIN.line;
+  const el = $('train-hint');
+  if (!el) return;
+  TRAIN.hint++;
+  el.hidden = false;
+  const toks = Array.isArray(it.ruby) ? it.ruby : [];
+  const stop = new Set(['は', 'が', 'を', 'に', 'で', 'と', 'も', 'の', 'へ', 'や', 'か', 'ね', 'よ', 'な', 'だ', 'です', 'ます', 'ました', 'ません', 'て', 'た', 'って']);
+  if (TRAIN.hint === 1) {
+    el.textContent = '首字提示：' + toks.map(t => {
+      const s = (t && t[0]) || '';
+      return /[、。！？!?「」『』（）()…\s]/.test(s) ? s : s.slice(0, 1) + '…';
+    }).join('');
+  } else if (TRAIN.hint === 2) {
+    el.textContent = '关键词骨架：' + toks.map(t => {
+      const s = (t && t[0]) || '';
+      if (!s) return '';
+      if (stop.has(s) || /[、。！？!?「」『』（）()…\s]/.test(s)) return s;
+      return trainHasKanji(s) || s.length >= 2 ? s : '○';
+    }).join('');
+  } else {
+    el.innerHTML = (rubyHTML(it.ruby) || esc(it.text)) + '<div class="train-recstate">已显示全文；这次通过只算提示通过，不计掌握。</div>';
+  }
+}
+
+async function trainPlayLineOnce(line) {
+  return new Promise(async resolve => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    try {
+      let url = TRAIN.audioCache.get(line.lesson_id);
+      if (!url) {
+        const r = await fetchAuth('/api/v1/recitation/lessons/' + line.lesson_id + '/audio');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const blob = await r.blob();
+        url = URL.createObjectURL(blob);
+        TRAIN.audioCache.set(line.lesson_id, url);
+      }
+      trainStopAudio();
+      const a = new Audio(url);
+      TRAIN.audio = a;
+      const end = Math.max(line.start_ms / 1000 + 0.3, line.end_ms / 1000);
+      a.addEventListener('loadedmetadata', async () => {
+        if (TRAIN.audio !== a) { finish(); return; }
+        try { a.currentTime = line.start_ms / 1000; } catch (e) {}
+        try { await playUnlock(a); } catch (e) { finish(); return; }
+        const tick = () => {
+          if (TRAIN.audio !== a) { finish(); return; }
+          if (!a.paused && a.currentTime >= end - 0.02) { a.pause(); finish(); return; }
+          if (a.ended) { finish(); return; }
+          TRAIN.raf = requestAnimationFrame(tick);
+        };
+        TRAIN.raf = requestAnimationFrame(tick);
+      }, { once: true });
+      a.onended = finish;
+      a.onerror = finish;
+      a.load();
+    } catch (e) {
+      try {
+        trainStopAudio();
+        const tts = await sayBlobURL(line.text, undefined, line.ruby);
+        const a = new Audio(tts);
+        TRAIN.audio = a;
+        a.onended = finish;
+        a.onerror = finish;
+        await playUnlock(a);
+      } catch (e2) {
+        toast('播放失败：' + e2.message);
+        finish();
+      }
+    }
+  });
+}
+
+function trainRecRelease() {
+  clearTimeout(TRAIN.timer); TRAIN.timer = 0;
+  clearInterval(TRAIN.tick); TRAIN.tick = 0;
+  const rec = TRAIN.rec;
+  TRAIN.rec = null;
+  if (rec && rec.state !== 'inactive') {
+    rec.onstop = null;
+    try { rec.stop(); } catch (e) {}
+  }
+  if (TRAIN.stream) {
+    TRAIN.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+    TRAIN.stream = null;
+  }
+  const mic = $('train-mic');
+  if (mic) { mic.classList.remove('on'); mic.disabled = false; }
+}
+
+async function trainRecStart() {
+  const st = $('train-recstate');
+  const mic = $('train-mic');
+  trainStopAudio();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+    if (st) st.textContent = '当前浏览器不支持录音，可以点「不计，先过」继续。';
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    TRAIN.stream = stream;
+    const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+    const mime = types.find(m => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+    const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    TRAIN.rec = rec;
+    TRAIN.chunks = [];
+    rec.ondataavailable = e => { if (e.data && e.data.size) TRAIN.chunks.push(e.data); };
+    rec.onstop = () => trainRecFinish();
+    rec.start(250);
+    TRAIN.t0 = Date.now();
+    if (mic) mic.classList.add('on');
+    if (st) st.textContent = '正在听… 0.0s / 15s';
+    TRAIN.tick = setInterval(() => {
+      if (st) st.textContent = `正在听… ${Math.min(15, (Date.now() - TRAIN.t0) / 1000).toFixed(1)}s / 15s`;
+    }, 200);
+    TRAIN.timer = setTimeout(trainRecStop, 15000);
+  } catch (e) {
+    if (st) {
+      const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+      st.textContent = denied ? '麦克风权限被拒绝：允许后重试，或点「不计，先过」。' : '录音启动失败：' + ((e && e.message) || '请稍后再试');
+    }
+    trainRecRelease();
+  }
+}
+
+function trainRecStop() {
+  clearTimeout(TRAIN.timer); TRAIN.timer = 0;
+  clearInterval(TRAIN.tick); TRAIN.tick = 0;
+  const rec = TRAIN.rec;
+  if (!rec || rec.state === 'inactive') return;
+  const st = $('train-recstate');
+  if (st) st.textContent = '识别中…';
+  const mic = $('train-mic');
+  if (mic) mic.disabled = true;
+  try { rec.stop(); } catch (e) { trainRecFinish(); }
+}
+
+async function trainRecFinish() {
+  const rec = TRAIN.rec;
+  TRAIN.rec = null;
+  if (TRAIN.stream) {
+    TRAIN.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+    TRAIN.stream = null;
+  }
+  const chunks = TRAIN.chunks;
+  TRAIN.chunks = [];
+  const mic = $('train-mic');
+  if (mic) { mic.classList.remove('on'); mic.disabled = false; }
+  const st = $('train-recstate');
+  if (!chunks.length) { if (st) st.textContent = '没录到声音，再试一次。'; return; }
+  try {
+    const wav = await oralWav(new Blob(chunks, { type: (rec && rec.mimeType) || 'audio/webm' }));
+    const r = await fetchAuth('/api/v1/speech/recognize', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((b && b.error && b.error.message) || ('HTTP ' + r.status));
+    const text = String(b.text || '').trim();
+    if (!text) {
+      if (st) st.textContent = /Silence|Timeout/i.test(b.status || '') ? '没听到声音，再试一次。' : '没听清，再说一次。';
+      return;
+    }
+    trainReciteJudge(text);
+  } catch (e) {
+    if (st) st.textContent = '识别失败：' + ((e && e.message) || '请稍后再试');
+  }
+}
+
+function trainReciteJudge(text) {
+  const line = TRAIN.line;
+  const q = { text: line.text, ruby: line.ruby };
+  let score;
+  if (typeof gameReciteScore === 'function') {
+    score = gameReciteScore(q, text);
+  } else {
+    const norm = s => String(s || '').replace(/[\s、。，．！？!?「」『』（）()…・,\.]/g, '').toLowerCase();
+    const a = norm(line.text), b = norm(text);
+    let hit = 0;
+    for (const ch of a) if (b.includes(ch)) hit++;
+    score = { sim: a ? hit / a.length : 0, coverage: 1, keys: [], missing: [], hit: 0 };
+  }
+  const base = score.keys && score.keys.length
+    ? (score.coverage >= 0.8 && score.sim >= 0.35)
+    : (score.sim >= 0.7);
+  const missing = (score.missing || []).join('');
+  const crit = /[0-9０-９]|何|ない|ません|ました|ます|か$/.test(missing);
+  const correct = base && !crit;
+  if (correct) {
+    TRAIN.stats.reciteOk++;
+    const hinted = TRAIN.hint > 0;
+    trainPost('recite', true, { hinted }).catch(() => {});
+    trainReciteDone(false, score, text, hinted);
+    return;
+  }
+  TRAIN.attempt++;
+  if (TRAIN.attempt >= 2) {
+    TRAIN.stats.pending++;
+    trainPost('recite', false).catch(() => {});
+    trainReciteDone(true, score, text);
+    return;
+  }
+  const fb = $('train-fb');
+  if (fb) {
+    fb.className = 'train-feedback bad';
+    fb.textContent = '漏了：' + ((score.missing || []).slice(0, 4).join('、') || '一些词') + ' · 再听一遍，遮文重试';
+  }
+  const st = $('train-recstate');
+  if (st) st.textContent = '识别：' + text;
+  setTimeout(() => trainPlayLineOnce(line), 260);
+}
+
+function trainReciteDone(pending, score, text, hinted) {
+  const line = TRAIN.line;
+  const jp = rubyHTML(line.ruby) || esc(line.text);
+  const stat = score && score.keys
+    ? `关键词 ${score.hit}/${score.keys.length} · 相似 ${Math.round((score.sim || 0) * 100)}%`
+    : '';
+  $('train-body').innerHTML = `<div class="card train-card">
+    <div class="train-kicker">${pending ? '待复习' : '背出'}</div>
+    <div class="train-jp">${jp}</div>
+    <div class="train-zh">${esc(line.translation || '')}</div>
+    ${stat ? `<div class="train-feedback">${stat}</div>` : ''}
+    ${text ? `<div class="train-recstate">识别：${esc(text)}</div>` : ''}
+    <div class="train-feedback ${pending ? 'bad' : 'ok'}">${pending ? '明天会再复习这一句' : '这句过了' + (hinted ? '（用了提示，不计掌握）' : '')}</div>
+    <div class="train-actions"><button class="btn accent" id="train-next" type="button">下一句</button></div>
+  </div>`;
+  $('train-next').onclick = () => {
+    TRAIN.i++;
+    trainStartItem();
+  };
+}
+
+function trainPost(kind, passed, extra) {
+  const line = TRAIN.line;
+  return api('/training/result', {
+    method: 'POST',
+    body: JSON.stringify(Object.assign({
+      lesson_id: line.lesson_id, line_no: line.line_no, kind, passed,
+    }, extra || {})),
+  });
+}
+
+function trainDone(byTime) {
+  trainStopAudio();
+  trainRecRelease();
+  $('train-step').textContent = '完成';
+  $('train-bar-fill').style.width = '100%';
+  $('train-sub').textContent = byTime ? '15 分钟到，剩余顺延到明天' : '今天的训练完成';
+  const s = TRAIN.stats;
+  $('train-body').innerHTML = `<div class="card train-card train-empty">
+    <div class="train-stats">
+      <div><b>${s.listenOk}</b>听懂</div>
+      <div><b>${s.reciteOk}</b>背出</div>
+      <div><b>${s.pending}</b>待复习</div>
+    </div>
+    <p class="hint">${byTime ? '时间到，未完成的部分明天继续。' : '已计入学习时长和复习安排。'}</p>
+    <div class="train-actions">
+      <button class="btn ghost" id="train-back-home" type="button">回首页</button>
+      <button class="btn ghost" id="train-back-rec" type="button">回课文本</button>
+    </div>
+  </div>`;
+  $('train-back-home').onclick = () => go('home');
+  $('train-back-rec').onclick = () => goRecite();
+  trainRefreshHome();
+}
+
 // ---- 听读 / 连听 ----
 function renderRecLines() {
   if (!REC) return;
   $('rec-lines').innerHTML = REC.lines.map((l, i) => {
     const marks = (l.recited ? '<span class="done">背✓</span>' : '') +
       ((l.dict_ok || l.dict_reading) ? '<span class="done dict">听✓</span>' : '');
+    const tr = (l.listen_level || l.recite_level || l.pending)
+      ? `<span class="tr-dot">${l.listen_level ? '听' + l.listen_level : ''}${l.recite_level ? (l.listen_level ? ' · ' : '') + '背' + l.recite_level : ''}${l.pending ? ((l.listen_level || l.recite_level) ? ' · ' : '') + '待复核' : ''}</span>`
+      : '';
     return `<div class="rec-line" data-idx="${i}">
       <div class="n">${i + 1}</div>
-      <div class="jp">${recJP(l)}${marks}<div class="zh">${esc(l.translation)}</div></div>
+      <div class="jp">${recJP(l)}${marks}${tr}<div class="zh">${esc(l.translation)}</div></div>
     </div>`;
   }).join('');
 }
@@ -9589,6 +10119,8 @@ $('rec-tabs').addEventListener('click', e => {
   const b = e.target.closest('button[data-tab]');
   if (b) setRecTab(b.dataset.tab);
 });
+$('home-train-btn') && ($('home-train-btn').onclick = goTraining);
+setTimeout(() => { try { trainRefreshHome(); } catch (e) {} }, 1500);
 $('lis-list').addEventListener('click', e => {
   const el = e.target.closest('.rec-item');
   if (el) openListen(el.dataset.id);

@@ -160,6 +160,15 @@
       </div>
 
       <div class="card lib-tile wide">
+        <span class="lib-ic ic-jade" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.5" y="14.5" width="4" height="7" rx="1.8"/><rect x="17.5" y="14.5" width="4" height="7" rx="1.8"/><path d="M8 21h8"/></svg></span>
+        <div class="lib-main">
+          <h2>听力背诵</h2>
+          <p class="hint" id="train-home-desc">今日训练：加载中…</p>
+        </div>
+        <button class="btn ghost compact-btn" id="home-train-btn" aria-label="开始今日训练">开始 <span class="lib-go">→</span></button>
+      </div>
+
+      <div class="card lib-tile wide">
         <span class="lib-ic ic-accent" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="19" height="11" rx="4"/><path d="M7 10v4M5 12h4"/><circle cx="16" cy="11" r="1"/><circle cx="18.5" cy="13.5" r="1"/></svg></span>
         <div class="lib-main">
           <h2>训练场</h2>
@@ -648,9 +657,11 @@
       <div class="tabs rec-tabs" id="rec-tabs">
         <button data-tab="text" class="on">课文</button>
         <button data-tab="listen">听力训练</button>
+        <button data-tab="train">今日训练</button>
       </div>
       <div id="rec-list"></div>
       <div id="lis-list" hidden></div>
+      <div id="train-list" hidden></div>
       <p class="hint" id="rec-list-hint" style="margin-top:12px"></p>
     </div>
   </section>
@@ -700,6 +711,19 @@
         <button class="rec-btn" id="rec-next" aria-label="下一句">⏭</button>
       </div>
     </div>
+  </section>
+
+  <!-- 听力+背诵 今日训练 -->
+  <section class="screen" id="sc-train">
+    <div class="card train-head">
+      <div class="card-head">
+        <h2 id="train-title">今日训练</h2>
+        <span class="status-chip" id="train-step">—</span>
+      </div>
+      <p class="hint" id="train-sub"></p>
+      <div class="train-bar"><div id="train-bar-fill"></div></div>
+    </div>
+    <div id="train-body"></div>
   </section>
 
   <!-- 听力训练练习 -->

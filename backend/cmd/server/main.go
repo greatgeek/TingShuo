@@ -32,6 +32,7 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/review"
 	"github.com/greatgeek/TingShuo/backend/internal/speech"
 	"github.com/greatgeek/TingShuo/backend/internal/study"
+	"github.com/greatgeek/TingShuo/backend/internal/training"
 	"github.com/greatgeek/TingShuo/backend/internal/tts"
 	"github.com/greatgeek/TingShuo/backend/internal/user"
 	"github.com/greatgeek/TingShuo/backend/internal/videobook"
@@ -222,6 +223,11 @@ func run() error {
 			sec.Post("/recitation/reading", recH.Reading)
 			sec.Get("/recitation/lessons/{id}/audio", recH.Audio)
 			sec.Post("/recitation/lessons/{id}/progress", recH.Progress)
+
+			trH := training.NewHandler(pool)
+			sec.Get("/training/summary", trH.Summary)
+			sec.Get("/training/today", trH.Today)
+			sec.Post("/training/result", trH.Result)
 
 			lsH := listening.NewHandler(pool)
 			sec.Get("/listening/lessons", lsH.List)
