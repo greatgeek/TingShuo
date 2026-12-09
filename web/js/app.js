@@ -169,6 +169,16 @@ function toast(msg) {
 }
 
 // fetchAuth：401 自动刷新 token 重试一次（音频等裸 fetch 与 api() 同待遇）
+// 音频接口失败时优先显示服务端给的中文原因（如每日合成额度用完），而不是裸 HTTP 状态
+async function audioErrMsg(r) {
+  let msg = 'HTTP ' + r.status;
+  try {
+    const j = await r.json();
+    if (j && j.error && j.error.message) msg = j.error.message;
+  } catch (e) {}
+  return msg;
+}
+
 async function fetchAuth(url, opts = {}) {
   opts.headers = Object.assign({ Authorization: 'Bearer ' + TOKEN }, opts.headers);
   let r = await fetch(url, opts);
@@ -2092,7 +2102,7 @@ async function wordAudioBlobURL(wordId, reading) {
   const hit = await idbGet(key);
   if (hit && hit.blob && hit.blob.size >= 1024) { idbPut(key, hit.blob); return URL.createObjectURL(hit.blob); }
   const r = await fetchAuth('/api/v1/word-study/' + wordId + '/audio');
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  if (!r.ok) throw new Error(await audioErrMsg(r));
   const blob = await r.blob();
   idbPut(key, blob);
   return URL.createObjectURL(blob);
@@ -4860,7 +4870,7 @@ async function sayAudio(text, btn, retry, ruby) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(useRuby ? { text, ruby } : { text }),
       });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) throw new Error(await audioErrMsg(r));
       const blob = await r.blob();
       idbPut(key, blob);
       url = URL.createObjectURL(blob);
@@ -5186,7 +5196,7 @@ async function sayBlobURL(text, voice, ruby) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(spoken ? { text, ruby } : voice ? { text, voice } : { text }),
   });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  if (!r.ok) throw new Error(await audioErrMsg(r));
   const blob = await r.blob();
   idbPut(key, blob);
   return URL.createObjectURL(blob);
@@ -7616,7 +7626,7 @@ async function trainPlayLineOnce(line) {
       let url = TRAIN.audioCache.get(line.lesson_id);
       if (!url) {
         const r = await fetchAuth('/api/v1/recitation/lessons/' + line.lesson_id + '/audio');
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (!r.ok) throw new Error(await audioErrMsg(r));
         const blob = await r.blob();
         url = URL.createObjectURL(blob);
         TRAIN.audioCache.set(line.lesson_id, url);
@@ -9820,7 +9830,7 @@ async function dictAudioBlobURL(text, reading) {
   let url = '/api/v1/dict/audio?text=' + encodeURIComponent(text);
   if (reading) url += '&reading=' + encodeURIComponent(reading);
   const r = await fetchAuth(url);
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  if (!r.ok) throw new Error(await audioErrMsg(r));
   const blob = await r.blob();
   idbPut(key, blob);
   return URL.createObjectURL(blob);

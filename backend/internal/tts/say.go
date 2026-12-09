@@ -18,8 +18,8 @@ import (
 )
 
 var (
-	sayLim   = httpx.NewLimiter(30, 60) // 每用户 30/分钟
-	sayDaily = httpx.NewDailyQuota(500) // 每用户 500/天（TTS 成本护栏）
+	sayLim   = httpx.NewLimiter(30, 60)  // 每用户 30/分钟
+	sayDaily = httpx.NewDailyQuota(2000) // 每用户 2000/天（TTS 成本护栏；个人高频学习留足额度）
 )
 
 func (h *Handler) Say(w http.ResponseWriter, r *http.Request) {
