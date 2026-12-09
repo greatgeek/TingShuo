@@ -8652,6 +8652,8 @@ function stNoteActivity() { ST.lastAct = Date.now(); }
 // 播放状态取自所有调用过 play() 的媒体：audio 多数是 new Audio() 的分离元素，
 // 不在 DOM 里，querySelectorAll 看不到。
 const ST_MEDIA = new Set();
+const ST_MEDIA_POS = new Map(); // el -> { t, at } 上次检查时的播放进度与墙钟
+let ST_PLAYED_PENDING = 0;      // 尚未上报的真实播放秒数（后台节流/挂起后补记）
 const stNativePlay = HTMLMediaElement.prototype.play;
 HTMLMediaElement.prototype.play = function () {
   ST_MEDIA.add(this);
@@ -8660,34 +8662,64 @@ HTMLMediaElement.prototype.play = function () {
 function stMediaPlaying() {
   let live = false;
   for (const el of ST_MEDIA) {
-    if (el.paused || el.ended) { ST_MEDIA.delete(el); continue; }
+    if (el.paused || el.ended) { ST_MEDIA.delete(el); ST_MEDIA_POS.delete(el); continue; }
     if (el.readyState > 2) live = true;
   }
   return live;
 }
+// 按媒体真实进度累计播放秒数：定时器被后台节流/挂起时，回到前台也能按实际播放量补记
+function stHarvestPlayed(nowMs) {
+  for (const el of ST_MEDIA) {
+    const t = el.currentTime || 0;
+    const rate = el.playbackRate || 1;
+    const rec = ST_MEDIA_POS.get(el);
+    ST_MEDIA_POS.set(el, { t, at: nowMs });
+    if (!rec) continue;
+    const dMedia = t - rec.t;
+    const dWall = (nowMs - rec.at) / 1000;
+    if (dMedia <= 0) continue; // 回拖/循环重开
+    const played = dMedia / rate;
+    if (played <= dWall + 3) ST_PLAYED_PENDING += played; // 跳跃视为 seek，不记
+  }
+}
 function stAllowed() {
   if (!TOKEN || !ST_SCREENS.has(CUR_SCREEN)) return false;
+  if (stMediaPlaying()) return true; // 音频在播：切后台/锁屏也按听力计
   if (document.visibilityState !== 'visible' || !document.hasFocus()) return false;
-  return Date.now() - ST.lastAct < 120000 || stMediaPlaying();
+  return Date.now() - ST.lastAct < 120000;
 }
 // 换屏后重新起算 20 秒：短暂停留的页面不记时长
 function stOnScreen() { ST.lastPing = Date.now(); }
 setInterval(() => {
-  if (!stAllowed()) { ST.lastPing = Date.now(); return; }
-  if (Date.now() - ST.lastPing < 20000) return;
+  const nowMs = Date.now();
+  stHarvestPlayed(nowMs);
+  if (!stAllowed()) { ST.lastPing = nowMs; return; }
+  if (nowMs - ST.lastPing < 20000) return;
   stPing();
 }, 5000);
+
+// 切回前台：先把后台播放的补记发出去（此时 lastAct 通常仍是旧的，按听力计）
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  stHarvestPlayed(Date.now());
+  if (ST_PLAYED_PENDING >= 1 && TOKEN && ST_SCREENS.has(CUR_SCREEN)) {
+    ST.lastPing = Date.now();
+    stPing();
+  }
+});
 
 async function stPing() {
   const feature = CUR_SCREEN;
   if (!ST_SCREENS.has(feature)) return;
   const mode = Date.now() - ST.lastAct < 120000 ? 'active' : 'listen';
+  const played = Math.max(0, Math.min(3600, Math.round(ST_PLAYED_PENDING)));
   ST.lastPing = Date.now();
   try {
     const j = await api('/study/ping', {
       method: 'POST',
-      body: JSON.stringify({ feature: feature, mode: mode }),
+      body: JSON.stringify({ feature: feature, mode: mode, played: played }),
     });
+    if (played > 0) ST_PLAYED_PENDING = Math.max(0, ST_PLAYED_PENDING - played);
     stPingResult(j);
   } catch (e) { /* 计时失败不打扰学习 */ }
 }

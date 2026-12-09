@@ -23,11 +23,12 @@ import (
 var cst = time.FixedZone("CST", 8*60*60)
 
 const (
-	firstCreditSeconds = 20 // 当天第一次心跳
-	maxCreditSeconds   = 25 // 单次心跳上限：容忍定时器抖动，不给长时间离开补记
-	maxDaySeconds      = 8 * 3600
-	maxListenSeconds   = 3 * 3600
-	defaultGoalMin     = 15
+	firstCreditSeconds   = 20   // 当天第一次心跳
+	maxCreditSeconds     = 25   // 前台主动学习单次心跳上限：不给长时间离开补记
+	maxListenPingSeconds = 3600 // 音频播放补记：单次心跳最多 1 小时（后台恢复后分次上报）
+	maxDaySeconds        = 8 * 3600
+	maxListenSeconds     = 3 * 3600
+	defaultGoalMin       = 15
 )
 
 var featureSet = map[string]bool{
@@ -80,6 +81,7 @@ func creditSeconds(last *time.Time, now time.Time, active, listen int, mode stri
 	return credit
 }
 
+// splitCredit 把本次心跳计入主动学习或听力。
 func splitCredit(credit int, mode string) (active, listen int) {
 	if credit <= 0 {
 		return 0, 0
@@ -90,9 +92,32 @@ func splitCredit(credit int, mode string) (active, listen int) {
 	return credit, 0
 }
 
+// listenPlayedCredit 后台播放补记：客户端按音频真实进度上报的秒数可以超过心跳间隔，
+// 仍受单次补记、听力日上限与总日上限约束。
+func listenPlayedCredit(credit, played, active, listen int, mode string) int {
+	if mode != "listen" || played <= credit {
+		return credit
+	}
+	credit = played
+	if credit > maxListenPingSeconds {
+		credit = maxListenPingSeconds
+	}
+	if remain := maxListenSeconds - listen; credit > remain {
+		credit = remain
+	}
+	if remain := maxDaySeconds - (active + listen); credit > remain {
+		credit = remain
+	}
+	if credit < 0 {
+		return 0
+	}
+	return credit
+}
+
 type pingReq struct {
 	Feature string `json:"feature"`
 	Mode    string `json:"mode"`
+	Played  int    `json:"played"`
 }
 
 type pingResp struct {
@@ -146,6 +171,7 @@ func (h *Handler) Ping(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		credit = creditSeconds(nil, now, 0, 0, mode)
+		credit = listenPlayedCredit(credit, req.Played, 0, 0, mode)
 		addActive, addListen := splitCredit(credit, mode)
 		active, listen = addActive, addListen
 		_, err = tx.Exec(ctx, `
@@ -156,6 +182,7 @@ func (h *Handler) Ping(w http.ResponseWriter, r *http.Request) {
 		return
 	default:
 		credit = creditSeconds(&last, now, active, listen, mode)
+		credit = listenPlayedCredit(credit, req.Played, active, listen, mode)
 		addActive, addListen := splitCredit(credit, mode)
 		active += addActive
 		listen += addListen
