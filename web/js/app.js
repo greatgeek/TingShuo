@@ -6936,10 +6936,11 @@ let PIP_WIN = null, PIP_SRC = '', PIP_TIMER = 0, PIP_SIG = '', PIP_CLOSING = nul
 
 const PIP_CSS = `
 *{box-sizing:border-box}
-html,body{margin:0;width:100%;height:100%;background:#FBF7F0;color:#2B2520;overflow:hidden;
+html,body{margin:0;width:100%;height:100%;background:#221D18;color:#2B2520;overflow:hidden;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
 button{font-family:inherit}
-.gp{position:relative;height:100%;display:flex;flex-direction:column;padding:9px 12px 8px;gap:5px}
+.gp{position:relative;height:calc(100% - 8px);margin:4px;border-radius:12px;overflow:hidden;background:#FBF7F0;
+  display:flex;flex-direction:column;padding:9px 12px 8px;gap:5px}
 .gp-head{display:flex;align-items:center;gap:6px;min-height:22px;font-size:11px;color:#8A7A6B}
 .gp-src{flex:1;min-width:0;font-weight:600;color:#5E5147;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gp-pos{white-space:nowrap;font-variant-numeric:tabular-nums}
