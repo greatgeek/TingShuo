@@ -4202,6 +4202,12 @@ function nbPhraseBlock(w) {
     const row = document.createElement('div');
     row.className = 'nb-phrase';
     row.innerHTML = `<div class="wrap"><div class="txt">${rubyHTML(p.ruby_tokens) || esc(p.text)}</div><div class="zh">${esc(p.translation || '')}</div></div>`;
+    row.onclick = (e) => {
+      if (!PL || e.target.closest('button, .wseg')) return;
+      e.stopPropagation();
+      nbSelectWord(w, row.closest('.wordrow'));
+      nbPlayJumpToPhrase(w, p);
+    };
     const ask = document.createElement('button');
     ask.className = 'ai-ask';
     ask.textContent = '问AI';
@@ -5231,6 +5237,11 @@ function nbPlayItems() {
 
 async function nbPlayStart() {
   nbPlayStop();
+  if (REC_AUDIO) {
+    try { REC_AUDIO.pause(); } catch (e) {}
+    REC_STOP_AT = null;
+    syncRecPlayBtn();
+  }
   clipStopAll();
   closeNbPicker();
   const items = nbPlayItems();
@@ -5251,8 +5262,10 @@ async function nbPlayStart() {
     PL.audio.playbackRate = rate;
   });
   $('nb-now-pause').textContent = '⏸ 暂停';
+  $('nb-now-pip').hidden = !PIP_OK;
   $('nb-nowbar').hidden = false;
   document.body.classList.add('nb-playing');
+  if (PIP_WIN) { PIP_SRC = 'nb'; PIP_SIG = ''; pipRender(true); }
   await nbPlayStep();
 }
 
@@ -5332,6 +5345,15 @@ function nbPlayJumpTo(w) {
 function nbPlayJumpToSent(w, si) {
   if (!PL) return false;
   const idx = PL.items.findIndex(it => it.kind === 'sent' && it.w === w && it.si === si);
+  if (idx < 0) return false;
+  nbPlayJumpToIndex(idx);
+  return true;
+}
+
+// 播放中点词组跳转：从该词组音频开始继续往后播
+function nbPlayJumpToPhrase(w, p) {
+  if (!PL) return false;
+  const idx = PL.items.findIndex(it => it.kind === 'phrase' && it.w === w && it.p === p);
   if (idx < 0) return false;
   nbPlayJumpToIndex(idx);
   return true;
@@ -6844,6 +6866,8 @@ function recLineStop(idx, a) {
 }
 async function recPlayAt(idx, continuous, silent) {
   if (!REC) return;
+  if (PL) nbPlayStop();
+  if (PIP_WIN && REC_MODE === 'listen') { PIP_SRC = 'rec'; PIP_SIG = ''; }
   idx = Math.max(0, Math.min(REC.lines.length - 1, idx));
   REC_IDX = idx;
   REC_LOOP_N = 0;
@@ -6904,6 +6928,322 @@ function recPrev() {
 function recNext() {
   if (REC) recPlayAt(Math.min(REC.lines.length - 1, REC_IDX + 1), REC_MODE === 'listen');
 }
+
+// ============ 浏览器画中画浮窗（生词本全播 / 课文本连听）============
+const PIP_OK = 'documentPictureInPicture' in window;
+const PIP_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+let PIP_WIN = null, PIP_SRC = '', PIP_TIMER = 0, PIP_SIG = '', PIP_CLOSING = null;
+
+const PIP_CSS = `
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;background:#FBF7F0;color:#2B2520;overflow:hidden;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+button{font-family:inherit}
+.gp{position:relative;height:100%;display:flex;flex-direction:column;padding:9px 12px 8px;gap:5px}
+.gp-head{display:flex;align-items:center;gap:6px;min-height:22px;font-size:11px;color:#8A7A6B}
+.gp-src{flex:1;min-width:0;font-weight:600;color:#5E5147;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gp-pos{white-space:nowrap;font-variant-numeric:tabular-nums}
+.gp-ic{width:22px;height:22px;padding:0;border:0;border-radius:7px;background:transparent;color:#8A7A6B;
+  font-size:15px;line-height:1;cursor:pointer}
+.gp-ic:hover{background:#F0E8DC;color:#5E5147}
+.gp-body{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:2px;position:relative}
+.gp-type{position:absolute;right:0;top:-2px;padding:1px 7px;border-radius:99px;background:rgba(184,64,44,.1);
+  color:#B8402C;font-size:10px;line-height:1.5}
+.gp-jp{font-family:"Noto Serif JP","Hiragino Mincho ProN","Yu Mincho",serif;font-size:18px;line-height:1.72;
+  max-height:3.44em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;padding-right:46px}
+.gp-jp rt{font-size:9px;color:#9B8B7C}
+.gp-cn{font-size:12px;line-height:1.5;color:#6B5E52;max-height:3em;overflow:hidden;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.gp-cn.hl{background:rgba(184,64,44,.07);border-radius:6px;padding:2px 5px;margin-left:-5px}
+.gp-prog{height:3px;border-radius:99px;background:#E9DFD2;overflow:hidden;flex:none}
+.gp-prog i{display:block;height:100%;width:0;background:#B8402C;border-radius:99px;transition:width .25s linear}
+.gp-ctrl{display:flex;align-items:center;gap:6px;flex:none}
+.gp-btn{flex:1;height:30px;padding:0;border:1px solid #E4D9CB;border-radius:9px;background:#FFFDF8;
+  color:#5E5147;font-size:14px;line-height:1;cursor:pointer}
+.gp-btn:hover{background:#F5EDE2}
+.gp-btn.main{flex:1.5;background:#B8402C;border-color:#B8402C;color:#FFF9F2;font-size:15px;font-weight:700}
+.gp-btn.main:hover{background:#C64B35}
+.gp-btn:disabled{opacity:.35;cursor:default}
+.gp-rate{flex:none;min-width:47px;height:30px;padding:0 7px;border:1px solid #E4D9CB;border-radius:9px;
+  background:#FFFDF8;color:#5E5147;font-size:11px;font-variant-numeric:tabular-nums;cursor:pointer}
+.gp-set{position:absolute;left:10px;right:10px;bottom:48px;z-index:3;display:none;padding:9px 10px;
+  background:#FFFDF8;border:1px solid #E4D9CB;border-radius:12px;box-shadow:0 10px 28px -12px rgba(36,31,25,.35)}
+.gp-set.on{display:block}
+.gp-set-title{font-size:11px;font-weight:700;color:#5E5147;margin-bottom:7px}
+.gp-set-row{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:11px;color:#8A7A6B}
+.gp-chips{display:flex;gap:3px;flex-wrap:wrap}
+.gp-chip{padding:2px 6px;border:1px solid #E4D9CB;border-radius:6px;background:#FFFDF8;color:#6B5E52;
+  font-size:10px;line-height:1.5;cursor:pointer;font-variant-numeric:tabular-nums}
+.gp-chip.on{background:#B8402C;border-color:#B8402C;color:#FFF9F2}
+.gp-step{display:inline-flex;align-items:center;gap:5px}
+.gp-step button{width:22px;height:22px;padding:0;border:1px solid #E4D9CB;border-radius:6px;
+  background:#FFFDF8;color:#5E5147;font-size:13px;line-height:1;cursor:pointer}
+.gp-step b{min-width:20px;text-align:center;font-size:12px;color:#2B2520;font-variant-numeric:tabular-nums}
+.gp-step em{font-style:normal;font-size:10px;color:#9B8B7C}
+.gp-set-note{margin-top:7px;padding-top:6px;border-top:1px dashed #EADFD2;font-size:10px;color:#A09283}
+`;
+
+const PIP_HTML = `
+<div class="gp" id="gp">
+  <div class="gp-head">
+    <span class="gp-src" id="gp-src"></span>
+    <span class="gp-pos" id="gp-pos"></span>
+    <button class="gp-ic" data-a="expand" title="返回原页面">↗</button>
+    <button class="gp-ic" data-a="close" title="关闭浮窗">×</button>
+  </div>
+  <div class="gp-body">
+    <span class="gp-type" id="gp-type"></span>
+    <div class="gp-jp" id="gp-jp"></div>
+    <div class="gp-cn" id="gp-cn"></div>
+  </div>
+  <div class="gp-prog"><i id="gp-bar"></i></div>
+  <div class="gp-ctrl">
+    <button class="gp-btn" data-a="prev" title="上一项">⏮</button>
+    <button class="gp-btn main" data-a="play" id="gp-play" title="播放">▶</button>
+    <button class="gp-btn" data-a="next" title="下一项">⏭</button>
+    <button class="gp-btn" data-a="repeat" title="重播当前">↻</button>
+    <button class="gp-rate" data-a="gear" id="gp-rate-btn" title="播放设置">1×</button>
+    <button class="gp-ic" data-a="gear" title="播放设置">⚙</button>
+  </div>
+  <div class="gp-set" id="gp-set">
+    <div class="gp-set-title">播放设置</div>
+    <div class="gp-set-row"><span>倍速</span><span class="gp-chips">${PIP_RATES.map(v => `<button class="gp-chip" data-a="rate" data-v="${v}">${v}×</button>`).join('')}</span></div>
+    <div class="gp-set-row"><span>循环</span><span class="gp-step"><button data-a="loop-">−</button><b id="gp-loop">1</b><button data-a="loop+">+</button><em>遍</em></span></div>
+    <div class="gp-set-note">更多设置回源页面调整</div>
+  </div>
+</div>`;
+
+function pipDirLabel() {
+  const path = NB_CURDIR ? nbDirPath(NB_CURDIR) : '';
+  const parts = path.split('/').filter(Boolean);
+  return parts.slice(-2).join('/') || '全播';
+}
+
+function pipNbState() {
+  if (!PL) return null;
+  const it = PL.items[PL.i];
+  if (!it) return null;
+  const w = it.w;
+  const base = it.kind === 'wmean' ? 'word' : it.kind === 'pmean' ? 'phrase' : it.kind === 'smean' ? 'sent' : it.kind;
+  const words = NB_WORDS[NB_CURDIR] || [];
+  const wi = words.indexOf(w) + 1;
+  let jp = '', cn = '', type = '', pos = '';
+  if (base === 'word') {
+    jp = (w.ruby_tokens && w.ruby_tokens.length) ? rubyHTML(w.ruby_tokens, 'plain') : rubyWordHTML(w.surface, w.reading);
+    const rawCn = w.meaning || '';
+    cn = zhSpeechText(rawCn) || rawCn;
+    type = it.kind === 'wmean' ? '中文释义' : '单词';
+    pos = `遍 ${PL.loop + 1}/${PL_CFG.loop} · 词 ${wi}/${words.length}`;
+  } else if (base === 'phrase') {
+    const p = it.p;
+    jp = rubyHTML(p.ruby_tokens) || esc(p.text);
+    cn = p.translation || '';
+    type = it.kind === 'pmean' ? '中文释义' : '词组';
+    pos = `遍 ${PL.loop + 1}/${PL_CFG.loop} · 词 ${wi}/${words.length} · 词组 ${it.pi + 1}/${(w.phrases || []).length}`;
+  } else {
+    const s = it.s;
+    jp = rubyHTML(s.ruby_tokens) || esc(s.text);
+    cn = s.translation || '';
+    type = it.kind === 'smean' ? '中文释义' : '例句';
+    pos = `遍 ${PL.loop + 1}/${PL_CFG.loop} · 词 ${wi}/${words.length} · 句 ${it.si + 1}/${(w.sentences || []).length}`;
+  }
+  const units = nbPlayUnits();
+  let ui = -1;
+  for (let k = 0; k < units.length; k++) if (units[k].i <= PL.i) ui = k;
+  return {
+    src: 'nb', title: '生词本 · ' + pipDirLabel(), jp, cn: esc(cn), type, pos,
+    pct: units.length ? (ui + 1) / units.length * 100 : (PL.i + 1) / Math.max(1, PL.items.length) * 100,
+    playing: !PL.paused, rate: rateFor(it), loop: PL_CFG.loop,
+    canPrev: ui > 0, canNext: ui >= 0 && ui < units.length - 1,
+  };
+}
+
+function pipRecState() {
+  if (!REC || REC_MODE !== 'listen') return null;
+  const l = REC.lines[REC_IDX];
+  if (!l) return null;
+  const total = REC.lines.length;
+  return {
+    src: 'rec', title: '课文本 · ' + recTitle(REC.lesson),
+    jp: rubyHTML(l.ruby_tokens) || esc(l.text), cn: esc(l.translation || ''),
+    type: '连听', pos: `第 ${REC_IDX + 1}/${total} 句 · 遍 ${Math.min(REC_LOOP, REC_LOOP_N + 1)}/${REC_LOOP}`,
+    pct: (REC_IDX + 1) / total * 100,
+    playing: !!(REC_AUDIO && !REC_AUDIO.paused), rate: REC_RATE, loop: REC_LOOP,
+    canPrev: REC_IDX > 0, canNext: REC_IDX < total - 1,
+  };
+}
+
+function pipState() {
+  if (PIP_SRC === 'nb') return pipNbState();
+  if (PIP_SRC === 'rec') return pipRecState();
+  return null;
+}
+
+function pipPauseSource(src) {
+  if (src === 'nb' && PL && !PL.paused) nbPlayPause();
+  else if (src === 'rec' && REC_AUDIO && !REC_AUDIO.paused) {
+    REC_AUDIO.pause();
+    syncRecPlayBtn();
+  }
+}
+
+function pipOnPageHide() {
+  if (!PIP_WIN) return;
+  const src = PIP_SRC, pause = PIP_CLOSING !== 'keep';
+  clearInterval(PIP_TIMER); PIP_TIMER = 0;
+  PIP_WIN = null; PIP_SRC = ''; PIP_SIG = ''; PIP_CLOSING = null;
+  if (pause) pipPauseSource(src);
+}
+
+function pipClose(pause = false) {
+  const w = PIP_WIN;
+  if (!w) { PIP_SRC = ''; return; }
+  PIP_CLOSING = pause ? 'pause' : 'keep';
+  try { w.close(); } catch (e) {}
+  setTimeout(() => { if (PIP_WIN === w) pipOnPageHide(); }, 400);
+}
+
+function pipFmtRate(v) { return Math.round(v * 100) / 100 + '×'; }
+
+function pipRender(force) {
+  if (!PIP_WIN || PIP_WIN.closed) return;
+  const s = pipState();
+  if (!s) { pipClose(false); return; }
+  const d = PIP_WIN.document;
+  const g = id => d.getElementById(id);
+  const sig = [s.src, s.title, s.pos, s.jp, s.cn, s.type, s.rate, s.loop].join('|');
+  if (force || sig !== PIP_SIG) {
+    g('gp-src').textContent = s.title;
+    g('gp-pos').textContent = s.pos;
+    g('gp-type').textContent = s.type;
+    g('gp-type').style.display = s.type ? '' : 'none';
+    g('gp-jp').innerHTML = s.jp;
+    g('gp-cn').innerHTML = s.cn || '';
+    g('gp-cn').classList.toggle('hl', s.type === '中文释义');
+    g('gp-rate-btn').textContent = pipFmtRate(s.rate);
+    g('gp-loop').textContent = s.loop;
+    d.querySelectorAll('[data-a="rate"]').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.v - s.rate) < 0.001));
+    PIP_WIN.document.title = '听说 · ' + s.title;
+    PIP_SIG = sig;
+  }
+  const play = g('gp-play');
+  play.textContent = s.playing ? '⏸' : '▶';
+  play.title = s.playing ? '暂停' : '播放';
+  g('gp-bar').style.width = Math.max(0, Math.min(100, s.pct)) + '%';
+  d.querySelector('[data-a="prev"]').disabled = !s.canPrev;
+  d.querySelector('[data-a="next"]').disabled = !s.canNext;
+}
+
+async function pipOpen(src) {
+  if (!PIP_OK) { toast('当前浏览器不支持画中画，请用电脑 Chrome / Edge'); return; }
+  if (PIP_WIN) {
+    if (PIP_SRC !== src) { PIP_SRC = src; PIP_SIG = ''; pipRender(true); }
+    try { PIP_WIN.focus(); } catch (e) {}
+    return;
+  }
+  if (!(src === 'nb' ? pipNbState() : pipRecState())) {
+    toast(src === 'nb' ? '先开始全播再打开浮窗' : '请先进入连听播放');
+    return;
+  }
+  try {
+    const win = await documentPictureInPicture.requestWindow({ width: 380, height: 238 });
+    PIP_SRC = src; PIP_CLOSING = null; PIP_SIG = '';
+    win.document.head.innerHTML = '<meta charset="utf-8"><style>' + PIP_CSS + '</style>';
+    win.document.body.innerHTML = PIP_HTML;
+    win.document.getElementById('gp').addEventListener('click', e => {
+      const b = e.target.closest('[data-a]');
+      if (!b) return;
+      const a = b.dataset.a;
+      if (a === 'rate') { pipSetRate(+b.dataset.v); return; }
+      if (a === 'loop-' || a === 'loop+') { pipLoop(a === 'loop-' ? -1 : 1); return; }
+      if (a === 'gear') {
+        const p = win.document.getElementById('gp-set');
+        p.classList.toggle('on');
+        return;
+      }
+      if (a === 'close') { pipClose(true); return; }
+      if (a === 'expand') { pipExpand(); return; }
+      if (a === 'play') {
+        if (PIP_SRC === 'nb') { if (PL) nbPlayPause(); }
+        else if (PIP_SRC === 'rec') recToggle();
+      } else if (a === 'prev') {
+        if (PIP_SRC === 'nb') nbPlaySkip(-1);
+        else if (PIP_SRC === 'rec') recPrev();
+      } else if (a === 'next') {
+        if (PIP_SRC === 'nb') nbPlaySkip(1);
+        else if (PIP_SRC === 'rec') recNext();
+      } else if (a === 'repeat') {
+        if (PIP_SRC === 'nb' && PL) {
+          const units = nbPlayUnits();
+          let ui = -1;
+          for (let k = 0; k < units.length; k++) if (units[k].i <= PL.i) ui = k;
+          if (ui >= 0) nbPlayJumpToIndex(units[ui].i);
+        } else if (PIP_SRC === 'rec' && REC) {
+          recPlayAt(REC_IDX, true);
+        }
+      }
+      pipRender(true);
+    });
+    win.addEventListener('pagehide', pipOnPageHide);
+    PIP_WIN = win;
+    PIP_TIMER = setInterval(() => pipRender(false), 500);
+    pipRender(true);
+  } catch (e) {
+    toast('画中画打开失败：' + (e.message || e));
+  }
+}
+
+function pipSetRate(v) {
+  if (PIP_SRC === 'nb' && PL) {
+    const it = PL.items[PL.i];
+    if (it) {
+      if (it.kind === 'word' || it.kind === 'wmean') PL_CFG.wrate = v;
+      else if (it.kind === 'phrase' || it.kind === 'pmean') PL_CFG.prate = v;
+      else PL_CFG.srate = v;
+      localStorage.setItem('ts_nb_play_cfg', JSON.stringify(PL_CFG));
+      try {
+        PL.audio.defaultPlaybackRate = rateFor(it);
+        PL.audio.playbackRate = rateFor(it);
+      } catch (e) {}
+    }
+  } else if (PIP_SRC === 'rec') {
+    REC_RATE = v;
+    localStorage.setItem('ts_rec_rate', String(v));
+    const sel = $('rec-rate');
+    if (sel) sel.value = String(v);
+    if (REC_AUDIO) REC_AUDIO.playbackRate = v;
+  }
+  pipRender(true);
+}
+
+function pipLoop(delta) {
+  if (PIP_SRC === 'nb') {
+    PL_CFG.loop = Math.min(99, Math.max(1, (PL_CFG.loop || 1) + delta));
+    localStorage.setItem('ts_nb_play_cfg', JSON.stringify(PL_CFG));
+    if (PL) nbPlayHighlight(PL.items[PL.i]);
+  } else if (PIP_SRC === 'rec') {
+    REC_LOOP = Math.min(99, Math.max(1, REC_LOOP + delta));
+    REC_LOOP_N = 0;
+    localStorage.setItem('ts_rec_loop', String(REC_LOOP));
+    recUpdateLoopBtn();
+  }
+  pipRender(true);
+}
+
+function pipExpand() {
+  const src = PIP_SRC;
+  pipClose(false);
+  try { window.focus(); } catch (e) {}
+  setTimeout(() => {
+    if (src === 'nb') {
+      const el = document.querySelector('#nb-words .wordrow.playing') || document.querySelector('#nb-words .wordrow.sel');
+      if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } else if (src === 'rec' && REC) {
+      recHighlight(REC_IDX, true);
+    }
+  }, 80);
+}
+
 
 // ---- 列表与页面 ----
 function recRenderList() {
@@ -7009,6 +7349,7 @@ function recLeave() {
   document.body.classList.remove('rec-playing');
   const p = $('rec-player');
   if (p) p.hidden = true;
+  if (PIP_SRC === 'rec') pipClose(false);
   if (REC) {
     const it = REC_LIST.find(x => x.id === REC.lesson.id);
     if (it) {
@@ -7890,6 +8231,9 @@ function setRecMode(mode) {
   $('rec-lines').hidden = !listMode;
   $('rec-focus').hidden = listMode;
   $('rec-player').hidden = !listMode;
+  const pipBtn = $('rec-pip');
+  if (pipBtn) pipBtn.hidden = !PIP_OK || mode !== 'listen';
+  if (mode !== 'listen' && PIP_SRC === 'rec') pipClose(false);
   document.body.classList.toggle('rec-playing', listMode);
   if (REC_AUDIO) { try { REC_AUDIO.pause(); } catch {} }
   REC_STOP_AT = null;
@@ -10121,6 +10465,7 @@ $('rec-loop-save').onclick = saveRecLoop;
 $('rec-loop-cancel').onclick = () => { $('rec-loop-mask').style.display = 'none'; };
 $('rec-loop-mask').onclick = e => { if (e.target.id === 'rec-loop-mask') $('rec-loop-mask').style.display = 'none'; };
 recUpdateLoopBtn();
+$('rec-pip').onclick = () => pipOpen('rec');
 $('rec-list').addEventListener('click', e => {
   const el = e.target.closest('.rec-item');
   if (el) openRec(el.dataset.id);
@@ -10180,8 +10525,10 @@ document.addEventListener('toggle', (e) => {
   if (d && d.classList && d.classList.contains('ws-hint') && d.open) WS_HINT_USED = true;
 }, true);
 $('nb-now-stop').onclick = () => nbPlayStop();
+$('nb-now-pip').onclick = () => pipOpen('nb');
 $('nb-now-cfg').onclick = (e) => { e.stopPropagation(); openNbCfg(); };
 $('nb-now-pause').onclick = nbPlayPause;
+if (!PIP_OK) { $('nb-now-pip').hidden = true; $('rec-pip').hidden = true; }
 // 生词库键盘唯一入口：按"原声面板是否打开 + 当前模式"分派。
 // 面板打开时 ←/→ 归原声，空格按模式（clips 切原声 / play 暂停继续全播）；↑/↓ 始终归全播跳词句。
 document.addEventListener('keydown', e => {
