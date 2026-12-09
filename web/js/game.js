@@ -983,7 +983,8 @@ function gameRecStop() {
   if (st) st.textContent = '识别中…';
   const mic = $('g-mic');
   if (mic) mic.disabled = true;
-  try { rec.stop(); } catch (e) { gameRecFinish(GREC_Q); }
+  const q = GAME.round ? GAME.round.questions[GAME.round.i] : null;
+  try { rec.stop(); } catch (e) { gameRecFinish(q); }
 }
 
 async function gameRecFinish(q) {

@@ -427,7 +427,7 @@ func (h *Handler) Questions(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, httpx.NotFound("目录不存在或不属于当前用户"))
 		return
 	}
-	words, err := h.loadWords(ctx, uid, req.DirID, info.LessonID)
+	words, err := h.loadWords(ctx, uid, req.DirID)
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
@@ -473,21 +473,15 @@ func (h *Handler) Questions(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
-func (h *Handler) loadWords(ctx context.Context, uid, dirID, lessonID string) ([]wordRow, error) {
+func (h *Handler) loadWords(ctx context.Context, uid, dirID string) ([]wordRow, error) {
 	rows, err := h.pool.Query(ctx, `
-		WITH ds AS (
-			SELECT $1::text AS id
-			UNION
-			SELECT id FROM notebook_dir WHERE parent_id = $2 AND $2 <> ''
-		)
 		SELECT DISTINCT ON (w.id) w.id, w.surface, COALESCE(w.reading,''),
 		       COALESCE(w.meaning,''), COALESCE(w.pos,'')
 		FROM notebook_word nw
 		JOIN word w ON w.id = nw.word_id
-		JOIN ds ON ds.id = nw.dir_id
-		WHERE w.user_id = $3 AND w.reading IS NOT NULL
+		WHERE nw.dir_id = $1 AND w.user_id = $2 AND w.reading IS NOT NULL
 		  AND w.reading ~ '^[ぁ-ゖァ-ヺー・]+$'
-		ORDER BY w.id, nw.sort_order`, dirID, lessonID, uid)
+		ORDER BY w.id, nw.sort_order`, dirID, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -777,10 +771,23 @@ func spellTag(r string) string {
 	if strings.ContainsAny(r, "ゃゅょ") {
 		return "拗音"
 	}
-	if len(voiceVariants(r)) > 0 {
+	if hasVoicedKana(r) {
 		return "清浊"
 	}
 	return "拼写"
+}
+
+// hasVoicedKana 只有读音里真的含浊音/半浊音才归到“清浊”
+func hasVoicedKana(r string) bool {
+	for _, ch := range r {
+		switch ch {
+		case 'が', 'ぎ', 'ぐ', 'げ', 'ご', 'ざ', 'じ', 'ず', 'ぜ', 'ぞ',
+			'だ', 'ぢ', 'づ', 'で', 'ど', 'ば', 'び', 'ぶ', 'べ', 'ぼ',
+			'ぱ', 'ぴ', 'ぷ', 'ぺ', 'ぽ', 'ゔ':
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) reciteQuestions(ctx context.Context, uid string, info dirInfo) ([]Question, string, string) {
@@ -902,10 +909,8 @@ func (h *Handler) sentenceQuestions(ctx context.Context, info dirInfo, dirID str
 			SELECT s.text, COALESCE(s.translation,''), COALESCE(s.ruby_tokens,'[]'::jsonb)
 			FROM notebook_sentence s
 			JOIN notebook_word nw ON nw.id = s.notebook_word_id
-			JOIN notebook_dir d ON d.id = nw.dir_id
-			WHERE (d.id = $1 OR (d.parent_id = $2 AND $2 <> ''))
-			  AND COALESCE(s.translation,'') <> ''
-			ORDER BY random() LIMIT 200`, dirID, info.LessonID)
+			WHERE nw.dir_id = $1 AND COALESCE(s.translation,'') <> ''
+			ORDER BY random() LIMIT 200`, dirID)
 		if err == nil {
 			for rows.Next() {
 				var text, trans string
