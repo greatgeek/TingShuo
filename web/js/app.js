@@ -7077,9 +7077,25 @@ function pipRecState() {
   };
 }
 
+function pipLpodState() {
+  if (!LPOD) return null;
+  const a = LPOD.audio;
+  const d = isFinite(a.duration) ? a.duration : 0;
+  const c = isFinite(a.currentTime) ? a.currentTime : 0;
+  return {
+    src: 'lpod', mode: 'audio', title: LPOD.title,
+    jp: esc(LPOD.subject || ('第' + LPOD.lesson + '课')), cn: esc(LPOD.kind === 'word' ? '生词播客' : '语法播客'),
+    type: '播客', pos: lpodFmt(c) + ' / ' + lpodFmt(d),
+    pct: d ? c / d * 100 : 0,
+    playing: !a.paused, rate: a.playbackRate || LPOD_RATE, loop: 1,
+    canPrev: c > 0.5, canNext: d ? c < d - 0.5 : true,
+  };
+}
+
 function pipState() {
   if (PIP_SRC === 'nb') return pipNbState();
   if (PIP_SRC === 'rec') return pipRecState();
+  if (PIP_SRC === 'lpod') return pipLpodState();
   return null;
 }
 
@@ -7088,6 +7104,8 @@ function pipPauseSource(src) {
   else if (src === 'rec' && REC_AUDIO && !REC_AUDIO.paused) {
     REC_AUDIO.pause();
     syncRecPlayBtn();
+  } else if (src === 'lpod' && LPOD && !LPOD.audio.paused) {
+    LPOD.audio.pause();
   }
 }
 
@@ -7115,7 +7133,7 @@ function pipRender(force) {
   if (!s) { pipClose(false); return; }
   const d = PIP_WIN.document;
   const g = id => d.getElementById(id);
-  const sig = [s.src, s.title, s.pos, s.jp, s.cn, s.type, s.rate, s.loop].join('|');
+  const sig = [s.src, s.mode, s.title, s.pos, s.jp, s.cn, s.type, s.rate, s.loop].join('|');
   if (force || sig !== PIP_SIG) {
     g('gp-src').textContent = s.title;
     g('gp-pos').textContent = s.pos;
@@ -7134,8 +7152,18 @@ function pipRender(force) {
   play.textContent = s.playing ? '⏸' : '▶';
   play.title = s.playing ? '暂停' : '播放';
   g('gp-bar').style.width = Math.max(0, Math.min(100, s.pct)) + '%';
-  d.querySelector('[data-a="prev"]').disabled = !s.canPrev;
-  d.querySelector('[data-a="next"]').disabled = !s.canNext;
+  const prev = d.querySelector('[data-a="prev"]'), next = d.querySelector('[data-a="next"]');
+  const repeat = d.querySelector('[data-a="repeat"]');
+  const loopRow = g('gp-loop').closest('.gp-set-row');
+  const isAudio = s.mode === 'audio';
+  prev.textContent = isAudio ? '−10' : '⏮';
+  prev.title = isAudio ? '后退 10 秒' : '上一项';
+  next.textContent = isAudio ? '+10' : '⏭';
+  next.title = isAudio ? '前进 10 秒' : '下一项';
+  repeat.style.display = isAudio ? 'none' : '';
+  loopRow.style.display = isAudio ? 'none' : '';
+  prev.disabled = !s.canPrev;
+  next.disabled = !s.canNext;
 }
 
 async function pipOpen(src) {
@@ -7145,8 +7173,9 @@ async function pipOpen(src) {
     try { PIP_WIN.focus(); } catch (e) {}
     return;
   }
-  if (!(src === 'nb' ? pipNbState() : pipRecState())) {
-    toast(src === 'nb' ? '先开始全播再打开浮窗' : '请先进入连听播放');
+  const srcState = src === 'nb' ? pipNbState() : src === 'rec' ? pipRecState() : src === 'lpod' ? pipLpodState() : null;
+  if (!srcState) {
+    toast(src === 'nb' ? '先开始全播再打开浮窗' : src === 'rec' ? '请先进入连听播放' : '先打开播客再开浮窗');
     return;
   }
   try {
@@ -7170,12 +7199,15 @@ async function pipOpen(src) {
       if (a === 'play') {
         if (PIP_SRC === 'nb') { if (PL) nbPlayPause(); }
         else if (PIP_SRC === 'rec') recToggle();
+        else if (PIP_SRC === 'lpod') lpodPlayToggle();
       } else if (a === 'prev') {
         if (PIP_SRC === 'nb') nbPlaySkip(-1);
         else if (PIP_SRC === 'rec') recPrev();
+        else if (PIP_SRC === 'lpod') lpodNudge(-10);
       } else if (a === 'next') {
         if (PIP_SRC === 'nb') nbPlaySkip(1);
         else if (PIP_SRC === 'rec') recNext();
+        else if (PIP_SRC === 'lpod') lpodNudge(10);
       } else if (a === 'repeat') {
         if (PIP_SRC === 'nb' && PL) {
           const units = nbPlayUnits();
@@ -7216,6 +7248,11 @@ function pipSetRate(v) {
     const sel = $('rec-rate');
     if (sel) sel.value = String(v);
     if (REC_AUDIO) REC_AUDIO.playbackRate = v;
+  } else if (PIP_SRC === 'lpod' && LPOD) {
+    LPOD_RATE = v;
+    localStorage.setItem('ts_lpod_rate', String(v));
+    lpodRateSync();
+    lpodApplyRate(LPOD.audio);
   }
   pipRender(true);
 }
@@ -7244,6 +7281,9 @@ function pipExpand() {
       if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     } else if (src === 'rec' && REC) {
       recHighlight(REC_IDX, true);
+    } else if (src === 'lpod') {
+      const p = $('lpod');
+      if (p && !p.hidden) p.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
   }, 80);
 }
@@ -9385,10 +9425,12 @@ async function lpodOpen(kind, lesson, slot, afterEl) {
   if (!p) { lpodStop(true); return; }
   if (afterEl && afterEl.parentNode) afterEl.insertAdjacentElement('afterend', p);
   else (slot || document.body).appendChild(p);
-  $('lpod-title').textContent = `第${lesson}课 · ${kind === 'word' ? '生词' : '语法'}播客`;
+  const title = `第${lesson}课 · ${kind === 'word' ? '生词' : '语法'}播客`;
+  $('lpod-title').textContent = title;
   p.hidden = false;
   const a = $('lpod-audio');
-  LPOD = { key, url, audio: a, seeking: false };
+  const subject = kind === 'grammar' && GRAM && GRAM.lesson_no === lesson ? GRAM.title : '';
+  LPOD = { key, kind, lesson, title, subject, url, audio: a, seeking: false };
   a.src = url;
   a.currentTime = 0;
   lpodApplyRate(a);
@@ -10533,6 +10575,7 @@ $('nb-now-stop').onclick = () => nbPlayStop();
 $('nb-now-pip').onclick = () => pipOpen('nb');
 $('nb-now-cfg').onclick = (e) => { e.stopPropagation(); openNbCfg(); };
 $('nb-now-pause').onclick = nbPlayPause;
+$('lpod-pip').hidden = !PIP_OK;
 if (!PIP_OK) { $('nb-now-pip').hidden = true; $('rec-pip').hidden = true; }
 // 生词库键盘唯一入口：按"原声面板是否打开 + 当前模式"分派。
 // 面板打开时 ←/→ 归原声，空格按模式（clips 切原声 / play 暂停继续全播）；↑/↓ 始终归全播跳词句。
@@ -10587,6 +10630,7 @@ $('nb-lpod-btn').onclick = (e) => {
 $('lpod-play').onclick = lpodPlayToggle;
 $('lpod-back10').onclick = () => lpodNudge(-10);
 $('lpod-fwd10').onclick = () => lpodNudge(10);
+$('lpod-pip').onclick = () => pipOpen('lpod');
 $('lpod-close').onclick = lpodClose;
 lpodRateSync();
 $('lpod-rate').onchange = (e) => {

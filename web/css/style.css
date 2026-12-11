@@ -1697,6 +1697,8 @@ body.nb-playing #sc-notebook { padding-bottom: 92px; }
 }
 .lpod-close svg { width: 14px; height: 14px; }
 .lpod-close:hover { background: var(--accent-soft); color: var(--accent-deep); }
+.lpod-pip svg { width: 15px; height: 15px; }
+.lpod-pip[hidden] { display: none; }
 .lpod-bar { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .lpod-skip {
   flex: 0 0 34px; width: 34px; height: 34px; padding: 0;
