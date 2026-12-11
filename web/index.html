@@ -160,6 +160,15 @@
       </div>
 
       <div class="card lib-tile wide">
+        <span class="lib-ic ic-gold" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/></svg></span>
+        <div class="lib-main">
+          <h2>点读绘本</h2>
+          <p class="hint" id="pb-home-desc">全量 351 本：点文字听发音、看中文。</p>
+        </div>
+        <button class="btn ghost compact-btn" id="home-pb-btn" aria-label="打开点读绘本">打开 <span class="lib-go">→</span></button>
+      </div>
+
+      <div class="card lib-tile wide">
         <span class="lib-ic ic-jade" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.5" y="14.5" width="4" height="7" rx="1.8"/><rect x="17.5" y="14.5" width="4" height="7" rx="1.8"/><path d="M8 21h8"/></svg></span>
         <div class="lib-main">
           <h2>听力背诵</h2>
@@ -716,6 +725,63 @@
   </section>
 
   <!-- 听力+背诵 今日训练 -->
+  <section class="screen" id="sc-picturebook">
+    <div class="card pb-head">
+      <div class="card-head"><h2>点读绘本</h2><span class="status-chip" id="pb-count">—</span></div>
+      <p class="hint">点页面上的词听发音、看中文；左右滑动翻页。</p>
+      <div class="pb-search"><input id="pb-search" type="search" placeholder="搜索书名或合集编号" autocomplete="off" aria-label="搜索绘本"></div>
+      <div class="pb-filters" id="pb-filters">
+        <button class="pb-filter on" data-f="all">全部</button>
+        <button class="pb-filter" data-f="zh">有中文</button>
+        <button class="pb-filter" data-f="unread">未读</button>
+      </div>
+    </div>
+    <div class="pb-grid" id="pb-grid"></div>
+    <button class="btn ghost pb-more" id="pb-more" style="display:none">加载更多</button>
+  </section>
+
+  <section class="screen" id="sc-pb-reader">
+    <div class="pb-top">
+      <div class="pb-top-main">
+        <h2 id="pb-title">—</h2>
+        <p class="hint" id="pb-sub"></p>
+      </div>
+      <div class="pb-tools">
+        <button class="pb-tool" id="pb-hint" title="显示可点词">Aa</button>
+        <button class="pb-tool" id="pb-zh" title="切换中文页" style="display:none">中</button>
+      </div>
+    </div>
+    <div class="pb-stage" id="pb-stage">
+      <div class="pb-page" id="pb-page">
+        <img id="pb-img" alt="">
+        <div id="pb-hots"></div>
+      </div>
+    </div>
+    <div class="pb-pop" id="pb-pop" hidden>
+      <div class="pb-pop-wordrow">
+        <div class="pb-pop-wordwrap"><span id="pb-pop-word">—</span><span id="pb-pop-read"></span></div>
+        <button class="pb-pop-say" id="pb-pop-say" aria-label="再听发音" title="再听">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18 6a8 8 0 0 1 0 12"/></svg>
+        </button>
+      </div>
+      <div class="pb-pop-meaning" id="pb-pop-meaning"></div>
+      <div class="pb-pop-foot"><button id="pb-pop-add">＋ 生词本</button></div>
+    </div>
+    <div class="pb-bottom">
+      <div class="pb-nav">
+        <button class="pb-arrow" id="pb-prev" aria-label="上一页">‹</button>
+        <span class="pb-pageno" id="pb-pageno">1 / 1</span>
+        <button class="pb-arrow" id="pb-next" aria-label="下一页">›</button>
+      </div>
+      <div class="pb-audio">
+        <button class="pb-play" id="pb-play" aria-label="播放整本朗读">▶</button>
+        <div class="pb-bar" id="pb-bar"><div id="pb-bar-fill"></div></div>
+        <span class="pb-time" id="pb-time">0:00</span>
+        <button class="pb-speed" id="pb-speed" title="播放速度">1.0×</button>
+      </div>
+    </div>
+  </section>
+
   <section class="screen" id="sc-train">
     <div class="card train-head">
       <div class="card-head">

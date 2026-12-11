@@ -42,3 +42,8 @@ tools/grammarclips/out/
 
 # ===== 影视本片段（内容资产，上线单独上传媒体目录/OSS，不入公开仓库）=====
 web/media/videobook/
+
+# ===== 点读绘本内容资产与跑批产物（上线单独上传媒体/导入 DB，不入公开仓库）=====
+web/media/pibo/
+tools/pibo/out/
+tools/pibo/__pycache__/

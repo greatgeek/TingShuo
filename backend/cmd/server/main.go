@@ -27,6 +27,7 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/lesson"
 	"github.com/greatgeek/TingShuo/backend/internal/listening"
 	"github.com/greatgeek/TingShuo/backend/internal/notebook"
+	"github.com/greatgeek/TingShuo/backend/internal/picturebook"
 	"github.com/greatgeek/TingShuo/backend/internal/podcast"
 	"github.com/greatgeek/TingShuo/backend/internal/recitation"
 	"github.com/greatgeek/TingShuo/backend/internal/review"
@@ -165,6 +166,12 @@ func run() error {
 			sec.Get("/dict/entries/{entry_id}", dictH.Entry)
 			sec.Get("/dict/fallback", dictH.Fallback)
 			sec.Get("/dict/audio", dictH.Audio)
+
+			pbH := picturebook.NewHandler(pool)
+			sec.Get("/picturebooks", pbH.List)
+			sec.Get("/picturebooks/{id}", pbH.Detail)
+			sec.Put("/picturebooks/{id}/progress", pbH.Progress)
+			sec.Post("/picturebooks/{id}/hotspots/{hotspot_id}/collect", pbH.Collect)
 
 			sec.Get("/words/library", wordH.Library)
 			sec.Get("/words/origins", wordH.Origins)

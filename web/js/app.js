@@ -55,6 +55,7 @@ const NAV_PARENT = {
   recite: 'home', 'recite-play': 'recite', 'listen-play': 'recite', train: 'recite',
   grammar: 'home', quiz: 'grammar',
   study: 'home',
+  picturebook: 'home', 'pb-reader': 'picturebook',
   aiask: 'notebook',
   dict: 'home',
   knowledge: 'home',
@@ -86,6 +87,8 @@ function applyScreen(name) {
   if (CUR_SCREEN === 'recite-play' && name !== 'recite-play') recLeave();
   if (CUR_SCREEN === 'listen-play' && name !== 'listen-play') lisLeave();
   if (CUR_SCREEN === 'train' && name !== 'train') trainLeave();
+  if (CUR_SCREEN === 'pb-reader' && name !== 'pb-reader') pbLeaveReader();
+  if (name === 'picturebook') setTimeout(() => { if (CUR_SCREEN === 'picturebook') pbLoadShelf(); }, 0);
   assocClose(); // 联想悬浮卡片不属于任何屏，切屏时收起
   CUR_SCREEN = name;
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
@@ -9470,6 +9473,7 @@ const ST_FEATURE_LABEL = {
   learn: '课程学习', review: '句子复习', library: '生词库', wordstudy: '背词',
   aiask: '问AI', notebook: '生词本', grammar: '语法本', quiz: '语法测验',
   recite: '课文本', 'recite-play': '课文练习', nbres: '生词本资源', game: '训练场',
+  'pb-reader': '点读绘本',
 };
 const ST_SCREENS = new Set(Object.keys(ST_FEATURE_LABEL));
 const ST_GOALS = [10, 15, 20, 30, 45, 60, 90, 120];
@@ -13033,3 +13037,342 @@ new MutationObserver(() => {
   const v = card && card.querySelector('video');
   if (v && v.paused) { v.muted = VBOOK.muted; v.play().catch(() => {}); }
 }).observe($('wsd'), { attributes: true, attributeFilter: ['hidden'] });
+
+
+// ============ 点读绘本 ============
+let PB_BOOKS = [], PB_FILTER = 'all', PB_BOOK = null, PB_PAGES = [];
+let PB_PAGEIDX = 0, PB_AUDIO = null, PB_SPEED = 1, PB_ZH = false, PB_HINT = false;
+let PB_SAVE_T = null, PB_SWIPE = null, PB_POP_H = null, PB_SAY_T = null;
+let PB_LIMIT = 60, PB_SEARCH = '';
+
+function pbFmt(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+}
+
+function pbLoadShelf() {
+  api('/picturebooks').then(r => {
+    PB_BOOKS = r.books || [];
+    pbRenderShelf();
+  }).catch(e => {
+    $('pb-grid').innerHTML = '<div class="pb-empty">加载失败：' + esc(e.message) + '</div>';
+  });
+}
+
+function pbRenderShelf() {
+  const q = PB_SEARCH.trim().toLowerCase();
+  const list = PB_BOOKS.filter(b => {
+    if (PB_FILTER === 'zh' && !b.has_translation) return false;
+    if (PB_FILTER === 'unread' && (b.finished || b.last_page)) return false;
+    const gno = String(b.group_no).padStart(3, '0');
+    if (q && !(String(b.title || '').toLowerCase().includes(q) || String(b.group_no).includes(q) || gno.includes(q))) return false;
+    return true;
+  });
+  $('pb-count').textContent = list.length === PB_BOOKS.length ? list.length + ' 本' : list.length + ' / ' + PB_BOOKS.length + ' 本';
+  const shown = list.slice(0, PB_LIMIT);
+  $('pb-more').style.display = list.length > PB_LIMIT ? 'inline-flex' : 'none';
+  $('pb-more').textContent = '加载更多（还有 ' + Math.max(0, list.length - PB_LIMIT) + ' 本）';
+  if (!list.length) {
+    $('pb-grid').innerHTML = '<div class="pb-empty">没有找到绘本</div>';
+    return;
+  }
+  $('pb-grid').innerHTML = shown.map(b => {
+    const pct = b.finished ? 100 : (b.last_page ? Math.max(4, Math.round(b.last_page / b.page_count * 100)) : 0);
+    const state = b.finished ? '已读完' : (b.last_page ? '读到 ' + b.last_page + '/' + b.page_count : '未读');
+    return '<button class="pb-card" data-id="' + escAttr(b.id) + '">' +
+      '<div class="pb-cover"><img loading="lazy" src="' + escAttr(b.cover_url) + '" alt="">' +
+      '<span class="pb-g-tag">' + String(b.group_no).padStart(3, '0') + '</span>' +
+      (b.has_translation ? '<span class="pb-zh-tag">中文</span>' : '') + '</div>' +
+      '<div class="pb-card-body"><div class="pb-card-title">' + esc(b.title) + '</div>' +
+      '<div class="pb-card-meta"><span>' + b.page_count + ' 页</span><span>' + pbFmt(b.audio_duration) + '</span></div>' +
+      '<div class="pb-card-prog"><i style="width:' + pct + '%"></i></div>' +
+      '<div class="pb-card-meta"><span>' + state + '</span><span>点读</span></div></div></button>';
+  }).join('');
+}
+
+function pbOpen(id) {
+  api('/picturebooks/' + encodeURIComponent(id)).then(d => {
+    PB_BOOK = d.book;
+    PB_PAGES = d.pages || [];
+    PB_ZH = false;
+    PB_HINT = false;
+    pbHidePop();
+    pbStopStory();
+    go('pb-reader');
+    $('pb-title').textContent = PB_BOOK.title;
+    $('pb-sub').textContent = PB_BOOK.page_count + ' 页 · ' + (PB_BOOK.has_translation ? '可切中文页' : '日文原版');
+    $('pb-zh').style.display = PB_BOOK.has_translation ? 'inline-flex' : 'none';
+    $('pb-zh').classList.remove('on');
+    $('pb-zh').textContent = '中';
+    $('pb-hint').classList.remove('on');
+    const start = (PB_BOOK.last_page > 0 && !PB_BOOK.finished) ? Math.min(PB_BOOK.last_page, PB_PAGES.length) : 1;
+    PB_PAGEIDX = Math.max(0, start - 1);
+    pbRenderPage();
+    pbInitAudio();
+  }).catch(e => toast('打开失败：' + e.message));
+}
+
+function pbRenderPage() {
+  const p = PB_PAGES[PB_PAGEIDX];
+  if (!p) return;
+  pbHidePop();
+  $('pb-img').src = (PB_ZH && p.zh_image_url) ? p.zh_image_url : p.image_url;
+  $('pb-img').alt = PB_BOOK ? PB_BOOK.title + ' 第 ' + p.page_no + ' 页' : '';
+  $('pb-hots').innerHTML = (p.hotspots || []).map(h =>
+    '<button type="button" class="pb-hot" data-id="' + escAttr(h.id) + '" aria-label="' + escAttr(h.surface) + '" style="left:' +
+    (h.x * 100).toFixed(4) + '%;top:' + (h.y * 100).toFixed(4) + '%;width:' + (h.w * 100).toFixed(4) +
+    '%;height:' + (h.h * 100).toFixed(4) + '%"></button>').join('');
+  $('pb-hots').classList.toggle('show', PB_HINT);
+  $('pb-pageno').textContent = (PB_PAGEIDX + 1) + ' / ' + PB_PAGES.length;
+  $('pb-prev').disabled = PB_PAGEIDX <= 0;
+  $('pb-next').disabled = PB_PAGEIDX >= PB_PAGES.length - 1;
+  if (PB_PAGES[PB_PAGEIDX + 1]) { const im = new Image(); im.src = PB_PAGES[PB_PAGEIDX + 1].image_url; }
+  pbScheduleSave();
+}
+
+function pbShowPage(i) {
+  if (!PB_PAGES.length) return;
+  PB_PAGEIDX = Math.max(0, Math.min(PB_PAGES.length - 1, i));
+  pbRenderPage();
+}
+
+function pbNext() { if (PB_PAGEIDX < PB_PAGES.length - 1) pbShowPage(PB_PAGEIDX + 1); }
+function pbPrev() { if (PB_PAGEIDX > 0) pbShowPage(PB_PAGEIDX - 1); }
+
+function pbScheduleSave() {
+  if (PB_SAVE_T) clearTimeout(PB_SAVE_T);
+  PB_SAVE_T = setTimeout(() => { PB_SAVE_T = null; pbSaveProgress(); }, 650);
+}
+
+function pbSaveProgress() {
+  if (!PB_BOOK || !PB_PAGES.length) return;
+  const page = PB_PAGEIDX + 1;
+  const finished = page >= PB_PAGES.length;
+  api('/picturebooks/' + encodeURIComponent(PB_BOOK.id) + '/progress', {
+    method: 'PUT', body: JSON.stringify({ last_page: page, finished }),
+  }).then(() => {
+    PB_BOOK.last_page = page;
+    PB_BOOK.finished = PB_BOOK.finished || finished;
+    const b = PB_BOOKS.find(x => x.id === PB_BOOK.id);
+    if (b) { b.last_page = page; b.finished = PB_BOOK.finished; }
+  }).catch(() => {});
+}
+
+function pbToggleZh() {
+  if (!PB_BOOK || !PB_BOOK.has_translation) return;
+  PB_ZH = !PB_ZH;
+  $('pb-zh').classList.toggle('on', PB_ZH);
+  $('pb-zh').textContent = PB_ZH ? '日' : '中';
+  pbRenderPage();
+}
+
+function pbToggleHint() {
+  PB_HINT = !PB_HINT;
+  $('pb-hint').classList.toggle('on', PB_HINT);
+  $('pb-hots').classList.toggle('show', PB_HINT);
+}
+
+function pbShowPop(h, btn) {
+  PB_POP_H = h;
+  document.querySelectorAll('.pb-hot.on').forEach(x => x.classList.remove('on'));
+  if (btn) btn.classList.add('on');
+  $('pb-pop-word').textContent = h.surface;
+  $('pb-pop-read').textContent = (h.reading && h.reading !== h.surface) ? h.reading : '';
+  $('pb-pop-meaning').textContent = h.meaning || '';
+  const add = $('pb-pop-add');
+  const addable = !!(h.reading || /^[ぁ-ゖァ-ヺー・]+$/.test(h.surface));
+  add.disabled = !addable;
+  add.textContent = addable ? '＋ 生词本' : '不可收藏';
+  $('pb-pop').hidden = false;
+  if (PB_AUDIO && !PB_AUDIO.paused) { PB_AUDIO.pause(); pbUpdatePlayBtn(); }
+  requestAnimationFrame(() => pbPlacePop(btn));
+  pbSay(h);
+}
+
+function pbSay(h) {
+  if (!h) return;
+  const btn = $('pb-pop-say');
+  if (!btn) return;
+  btn.classList.add('loading');
+  btn.setAttribute('aria-busy', 'true');
+  if (PB_SAY_T) clearInterval(PB_SAY_T);
+  const started = Date.now();
+  sayAudio(h.surface, null, false, h.reading ? [[h.surface, h.reading]] : null);
+  PB_SAY_T = setInterval(() => {
+    const ready = (typeof WS_AUDIO !== 'undefined') && WS_AUDIO && (WS_AUDIO.readyState >= 2 || !WS_AUDIO.paused);
+    if (ready || Date.now() - started > 2600) {
+      clearInterval(PB_SAY_T);
+      PB_SAY_T = null;
+      btn.classList.remove('loading');
+      btn.removeAttribute('aria-busy');
+    }
+  }, 120);
+}
+
+function pbPlacePop(btn) {
+  if (!btn) return;
+  const pop = $('pb-pop');
+  const r = btn.getBoundingClientRect();
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let left = r.left + r.width / 2 - pw / 2;
+  left = Math.max(8, Math.min(window.innerWidth - pw - 8, left));
+  let top = r.top - ph - 8;
+  if (top < 8) top = r.bottom + 8;
+  top = Math.max(8, Math.min(window.innerHeight - ph - 8, top));
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+
+function pbHidePop() {
+  $('pb-pop').hidden = true;
+  document.querySelectorAll('.pb-hot.on').forEach(x => x.classList.remove('on'));
+  PB_POP_H = null;
+  if (PB_SAY_T) { clearInterval(PB_SAY_T); PB_SAY_T = null; }
+  const say = $('pb-pop-say');
+  if (say) { say.classList.remove('loading'); say.removeAttribute('aria-busy'); }
+  wsStopAudio();
+}
+
+function pbInitAudio() {
+  pbStopStory();
+  if (!PB_BOOK || !PB_BOOK.audio_url) { pbAudioUI(); return; }
+  const a = new Audio(PB_BOOK.audio_url);
+  a.preload = 'metadata';
+  a.playbackRate = PB_SPEED;
+  a.addEventListener('timeupdate', pbAudioUI);
+  a.addEventListener('loadedmetadata', pbAudioUI);
+  a.addEventListener('ended', () => { pbAudioUI(); pbUpdatePlayBtn(); });
+  PB_AUDIO = a;
+  pbAudioUI();
+  pbUpdatePlayBtn();
+}
+
+function pbStopStory() {
+  if (PB_AUDIO) { PB_AUDIO.pause(); PB_AUDIO = null; }
+  pbAudioUI();
+  pbUpdatePlayBtn();
+}
+
+function pbUpdatePlayBtn() {
+  const b = $('pb-play');
+  if (!b) return;
+  const playing = PB_AUDIO && !PB_AUDIO.paused;
+  b.textContent = playing ? '❚❚' : '▶';
+  b.setAttribute('aria-label', playing ? '暂停整本朗读' : '播放整本朗读');
+}
+
+function pbAudioUI() {
+  const a = PB_AUDIO;
+  const dur = a && isFinite(a.duration) && a.duration > 0 ? a.duration : (PB_BOOK ? PB_BOOK.audio_duration : 0);
+  const cur = a ? (a.currentTime || 0) : 0;
+  const fill = $('pb-bar-fill');
+  if (fill) fill.style.width = (dur > 0 ? Math.min(100, cur / dur * 100) : 0) + '%';
+  const t = $('pb-time');
+  if (t) t.textContent = pbFmt(cur);
+  pbUpdatePlayBtn();
+}
+
+function pbToggleStory() {
+  if (!PB_AUDIO) pbInitAudio();
+  if (!PB_AUDIO) return;
+  const a = PB_AUDIO;
+  if (a.paused) {
+    playUnlock(a).then(pbUpdatePlayBtn).catch(e => toast('播放失败：' + e.message));
+  } else {
+    a.pause();
+    pbUpdatePlayBtn();
+  }
+}
+
+function pbLeaveReader() {
+  if (PB_SAVE_T) { clearTimeout(PB_SAVE_T); PB_SAVE_T = null; }
+  pbSaveProgress();
+  pbHidePop();
+  pbStopStory();
+}
+
+// ---- 绑定 ----
+$('pb-grid').addEventListener('click', e => {
+  const c = e.target.closest('.pb-card');
+  if (c) pbOpen(c.dataset.id);
+});
+$('pb-filters').addEventListener('click', e => {
+  const b = e.target.closest('.pb-filter');
+  if (!b) return;
+  PB_FILTER = b.dataset.f;
+  PB_LIMIT = 60;
+  document.querySelectorAll('.pb-filter').forEach(x => x.classList.toggle('on', x === b));
+  pbRenderShelf();
+});
+$('pb-search').addEventListener('input', e => {
+  PB_SEARCH = e.target.value || '';
+  PB_LIMIT = 60;
+  pbRenderShelf();
+});
+$('pb-more').onclick = () => { PB_LIMIT += 60; pbRenderShelf(); };
+$('home-pb-btn') && ($('home-pb-btn').onclick = () => go('picturebook'));
+$('pb-hots').addEventListener('click', e => {
+  const b = e.target.closest('.pb-hot');
+  if (!b || !PB_PAGES[PB_PAGEIDX]) return;
+  e.stopPropagation();
+  const h = (PB_PAGES[PB_PAGEIDX].hotspots || []).find(x => x.id === b.dataset.id);
+  if (h) pbShowPop(h, b);
+});
+$('pb-stage').addEventListener('pointerdown', e => {
+  if (e.target.closest('.pb-hot') || e.target.closest('#pb-pop')) return;
+  PB_SWIPE = { x: e.clientX, y: e.clientY };
+});
+$('pb-stage').addEventListener('pointerup', e => {
+  if (!PB_SWIPE) return;
+  const dx = e.clientX - PB_SWIPE.x, dy = e.clientY - PB_SWIPE.y;
+  PB_SWIPE = null;
+  if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+    dx < 0 ? pbNext() : pbPrev();
+  } else if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+    pbHidePop();
+  }
+});
+$('pb-stage').addEventListener('pointercancel', () => { PB_SWIPE = null; });
+$('pb-pop-say').onclick = () => pbSay(PB_POP_H);
+$('pb-pop-add').onclick = async () => {
+  if (!PB_POP_H || !PB_BOOK) return;
+  const btn = $('pb-pop-add');
+  btn.disabled = true;
+  btn.textContent = '加入中…';
+  try {
+    const r = await api('/picturebooks/' + encodeURIComponent(PB_BOOK.id) + '/hotspots/' + encodeURIComponent(PB_POP_H.id) + '/collect', { method: 'POST' });
+    toast(r.added ? '已加入 绘本 / 点读' : '已经在 绘本 / 点读 里了');
+    btn.textContent = r.added ? '已加入' : '已在';
+  } catch (e) {
+    toast('加入失败：' + e.message);
+    btn.disabled = false;
+    btn.textContent = '＋生词本';
+  }
+};
+$('pb-prev').onclick = pbPrev;
+$('pb-next').onclick = pbNext;
+$('pb-play').onclick = pbToggleStory;
+$('pb-speed').onclick = () => {
+  const seq = [1, 1.25, 0.8];
+  PB_SPEED = seq[(seq.indexOf(PB_SPEED) + 1) % seq.length];
+  $('pb-speed').textContent = (PB_SPEED === 1 ? '1.0' : String(PB_SPEED)) + '×';
+  if (PB_AUDIO) PB_AUDIO.playbackRate = PB_SPEED;
+};
+$('pb-bar').onclick = e => {
+  if (!PB_AUDIO || !isFinite(PB_AUDIO.duration) || PB_AUDIO.duration <= 0) return;
+  const r = $('pb-bar').getBoundingClientRect();
+  PB_AUDIO.currentTime = PB_AUDIO.duration * Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+};
+$('pb-hint').onclick = pbToggleHint;
+$('pb-zh').onclick = pbToggleZh;
+document.addEventListener('pointerdown', e => {
+  if (CUR_SCREEN !== 'pb-reader' || $('pb-pop').hidden) return;
+  if (e.target.closest('#pb-pop') || e.target.closest('.pb-hot')) return;
+  pbHidePop();
+}, true);
+addEventListener('keydown', e => {
+  if (CUR_SCREEN !== 'pb-reader') return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); pbPrev(); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); pbNext(); }
+  else if (e.code === 'Space') { e.preventDefault(); pbToggleStory(); }
+});

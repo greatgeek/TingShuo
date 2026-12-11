@@ -4110,3 +4110,137 @@ body.game-on { overflow: hidden; }
 .game-recite-stats { text-align: center; font-size: 12px; color: var(--ink2); }
 .game-recite-heard { text-align: center; font-size: 12px; color: var(--ink3); line-height: 1.6; }
 .game-recite-miss { text-align: center; font-size: 12px; color: var(--danger); }
+
+/* ============================================================
+   点读绘本：书架 + 整页阅读 + 词热区弹窗
+   ============================================================ */
+.pb-filters { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.pb-filter {
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink2);
+  border-radius: 999px; padding: 4px 12px; font-size: 12.5px; cursor: pointer; font-family: var(--sans);
+}
+.pb-filter.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-deep); }
+.pb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pb-card {
+  display: block; width: 100%; padding: 0; text-align: left; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+  overflow: hidden; box-shadow: var(--shadow-sm); font-family: var(--sans);
+  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.pb-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+.pb-cover { position: relative; aspect-ratio: 3 / 4; background: var(--surface-2); overflow: hidden; }
+.pb-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pb-zh-tag {
+  position: absolute; top: 8px; right: 8px; padding: 2px 7px; border-radius: 999px;
+  background: rgba(46, 107, 87, .88); color: #fff; font-size: 10.5px; letter-spacing: .04em;
+}
+.pb-card-body { padding: 8px 10px 10px; }
+.pb-card-title {
+  font-size: 13.5px; line-height: 1.4; color: var(--ink); font-weight: 600;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.8em;
+}
+.pb-card-meta { margin-top: 3px; font-size: 11px; color: var(--ink3); display: flex; justify-content: space-between; gap: 6px; }
+.pb-card-prog { height: 3px; background: var(--surface-3); border-radius: 99px; margin-top: 7px; overflow: hidden; }
+.pb-card-prog i { display: block; height: 100%; background: var(--accent); width: 0; }
+.pb-empty { padding: 30px 10px; text-align: center; color: var(--ink3); font-size: 13px; }
+
+#sc-pb-reader { gap: 8px; padding-bottom: 16px; }
+.pb-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.pb-top-main { min-width: 0; }
+.pb-top-main h2 { margin: 0; font-size: 16px; line-height: 1.35; font-family: var(--serif); letter-spacing: .02em; }
+.pb-top-main h2::before { display: none; }
+.pb-top-main .hint { margin-top: 2px; font-size: 11.5px; }
+.pb-tools { display: flex; gap: 6px; flex: none; }
+.pb-tool {
+  min-width: 34px; height: 30px; padding: 0 8px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink2); border-radius: 999px; font-size: 12.5px;
+  cursor: pointer; font-family: var(--sans);
+}
+.pb-tool.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-deep); }
+.pb-stage {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+  overflow: hidden; position: relative; touch-action: pan-y;
+}
+.pb-page { position: relative; display: inline-block; max-width: 100%; max-height: 100%; line-height: 0; }
+.pb-page img {
+  display: block; max-width: 100%; max-height: calc(100vh - 300px); width: auto; height: auto;
+  border-radius: 12px; box-shadow: 0 16px 38px -28px rgba(36, 31, 25, .6); background: #fff;
+}
+#pb-hots { position: absolute; inset: 0; pointer-events: none; }
+.pb-hot {
+  position: absolute; padding: 0; border: 0; background: transparent; border-radius: 5px;
+  cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent;
+}
+.pb-hot::before { content: ""; position: absolute; inset: -5px; }
+.pb-hot.on { background: rgba(255, 205, 70, .34); box-shadow: 0 0 0 1px rgba(184, 64, 44, .38); }
+.pb-hots.show .pb-hot { background: rgba(184, 64, 44, .06); outline: 1px dashed rgba(184, 64, 44, .38); }
+.pb-pop {
+  position: fixed; z-index: 80; width: min(238px, calc(100vw - 20px));
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 13px;
+  box-shadow: var(--shadow-lg); padding: 10px 11px 9px;
+}
+.pb-pop-wordrow { display: flex; align-items: center; gap: 8px; }
+.pb-pop-wordwrap { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+#pb-pop-word { font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: .03em; line-height: 1.25; }
+.pb-pop-read { font-size: 12px; color: var(--jade); line-height: 1.3; }
+.pb-pop-meaning { margin-top: 3px; font-size: 13px; color: var(--ink2); line-height: 1.45; }
+.pb-pop-say {
+  width: 30px; height: 30px; flex: none; position: relative; border-radius: 50%;
+  border: 1px solid rgba(184, 64, 44, .28); background: var(--accent-soft);
+  color: var(--accent-deep); display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; padding: 0;
+}
+.pb-pop-say svg { width: 15px; height: 15px; }
+.pb-pop-say.loading svg { opacity: .18; }
+.pb-pop-say.loading::after {
+  content: ""; position: absolute; width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid rgba(184, 64, 44, .25); border-top-color: var(--accent);
+  animation: pb-spin .7s linear infinite;
+}
+@keyframes pb-spin { to { transform: rotate(360deg); } }
+.pb-pop-foot { display: flex; justify-content: flex-end; margin-top: 7px; }
+#pb-pop-add {
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink2);
+  border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; font-family: var(--sans);
+}
+#pb-pop-add:disabled { opacity: .45; cursor: default; }
+.pb-bottom { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.pb-nav { display: flex; align-items: center; justify-content: center; gap: 18px; }
+.pb-arrow {
+  width: 38px; height: 32px; border: 1px solid var(--line); background: var(--surface);
+  border-radius: 999px; color: var(--ink2); font-size: 22px; line-height: 1; cursor: pointer;
+}
+.pb-arrow:disabled { opacity: .35; cursor: default; }
+.pb-pageno { font-size: 12.5px; color: var(--ink2); min-width: 56px; text-align: center; font-variant-numeric: tabular-nums; }
+.pb-audio { display: flex; align-items: center; gap: 9px; padding: 6px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.pb-play {
+  width: 34px; height: 34px; flex: none; border: 0; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: 13px; cursor: pointer; line-height: 1;
+}
+.pb-bar { flex: 1; height: 5px; background: var(--surface-3); border-radius: 99px; overflow: hidden; cursor: pointer; }
+.pb-bar #pb-bar-fill { display: block; height: 100%; width: 0; background: var(--accent); }
+.pb-time { font-size: 11px; color: var(--ink3); font-variant-numeric: tabular-nums; min-width: 36px; text-align: right; }
+.pb-speed { border: 1px solid var(--line); background: var(--surface-2); border-radius: 8px; padding: 4px 7px; font-size: 11px; color: var(--ink2); cursor: pointer; font-family: var(--sans); }
+
+@media (max-width: 430px) {
+  .pb-grid { gap: 10px; }
+  .pb-card-title { font-size: 12.5px; }
+  .pb-page img { max-height: calc(100vh - 285px); }
+  .pb-top-main h2 { font-size: 15px; }
+}
+
+/* 大书架：搜索与分页 */
+.pb-search { margin-top: 10px; }
+.pb-search input {
+  width: 100%; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink);
+  border-radius: 999px; padding: 7px 13px; font-size: 13px; font-family: var(--sans);
+  outline: none; -webkit-appearance: none;
+}
+.pb-search input:focus { border-color: var(--accent); background: var(--surface); }
+.pb-search input::placeholder { color: var(--ink3); }
+.pb-g-tag {
+  position: absolute; top: 8px; left: 8px; padding: 2px 6px; border-radius: 999px;
+  background: rgba(36, 31, 25, .58); color: #fff; font-size: 10px; letter-spacing: .04em;
+  font-variant-numeric: tabular-nums;
+}
+.pb-more { margin: 14px auto 4px; min-width: 140px; }
