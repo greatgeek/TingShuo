@@ -2060,6 +2060,7 @@ body.nb-playing #sc-notebook { padding-bottom: 92px; }
 .rec-line.showzh .zh { display: block; }
 .rec-line .done { color: var(--jade); font-size: 10px; margin-left: 5px; white-space: nowrap; }
 .rec-line .done.dict { color: var(--accent); }
+.rec-line .rec-ai { margin-left: 0; align-self: flex-start; white-space: nowrap; }
 .rec-line ruby rt { font-size: 10px; }
 
 /* 背诵/听写：一次只显示一句 */

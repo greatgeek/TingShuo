@@ -4934,6 +4934,23 @@ function openAiAskExample(p, e) {
   });
 }
 
+function openAiAskRecLine(l, idx) {
+  if (!l) return;
+  AI_CTX = { text: l.text, ruby_tokens: recTokens(l), translation: l.translation || '' };
+  const meta = [
+    REC ? recTitle(REC.lesson) : '',
+    idx == null ? '' : `第 ${idx + 1} 句`,
+  ].filter(Boolean).join(' · ');
+  aiOpen(l.text, {
+    hint: '可以问这句课文的任何问题：语法、助词、活用、使用场景、近义表达…',
+    placeholder: '关于这句课文想问什么？',
+    ctxHTML: `
+      <div class="txt" style="font-size:15px">${rubyHTML(AI_CTX.ruby_tokens) || esc(AI_CTX.text)}</div>
+      <div class="zh">${esc(AI_CTX.translation)}</div>
+      <div class="zh lib-meta">${esc(meta)}</div>`,
+  });
+}
+
 function openAiAskGrammar(p) {
   if (!p || !GRAM) return;
   AI_CTX = { kind: 'grammar', point_id: p.id };
@@ -8255,6 +8272,7 @@ function renderRecLines() {
     return `<div class="rec-line" data-idx="${i}">
       <div class="n">${i + 1}</div>
       <div class="jp">${recJP(l)}${marks}${tr}<div class="zh">${esc(l.translation)}</div></div>
+      <button class="ai-ask rec-ai" data-idx="${i}" type="button" title="就这句问 AI" aria-label="就这句问 AI">问AI</button>
     </div>`;
   }).join('');
 }
@@ -10528,6 +10546,11 @@ $('lis-list').addEventListener('click', e => {
   if (el) openListen(el.dataset.id);
 });
 $('rec-lines').addEventListener('click', e => {
+  const ask = e.target.closest('.rec-ai');
+  if (ask && REC) {
+    openAiAskRecLine(REC.lines[+ask.dataset.idx], +ask.dataset.idx);
+    return;
+  }
   const el = e.target.closest('.rec-line');
   if (!el || !REC) return;
   recPlayAt(+el.dataset.idx, REC_MODE === 'listen');
