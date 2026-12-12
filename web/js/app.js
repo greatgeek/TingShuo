@@ -990,7 +990,6 @@ async function genPhrasesCore(lessonID, words, isRetry) {
       if (st.err) throw new Error('生成失败：' + st.err);
       if (st.done) break;
     }
-    clearActiveTask();
     genLog(`生成完毕（${Math.floor((Date.now() - t0) / 1000)} 秒）`);
     const out = JSON.parse(largestJSON(llmText));
 
@@ -1037,6 +1036,7 @@ async function genPhrasesCore(lessonID, words, isRetry) {
       if (!String(e2.message).includes('已生成')) throw e2; // 409 已存在 = 幂等成功
       genLog('短语包此前已生成，直接使用');
     }
+    clearActiveTask(started.task_id);
     return true;
   } catch (e) {
     showErr('gen-err', e.message);
@@ -1064,8 +1064,9 @@ async function genFull() {
   try {
     const prompt = buildPrompt(words, level);
     genLog('调用大模型生成对话/短文…');
-    const started = { task_id: await startGen(LESSON.lesson.id, prompt) };
-    saveActiveTask(started.task_id, LESSON.lesson.id, 'full');
+    const lessonID = LESSON.lesson.id;
+    const started = { task_id: await startGen(lessonID, prompt) };
+    saveActiveTask(started.task_id, lessonID, 'full');
     let llmText = '';
     while (true) {
       await new Promise(res2 => setTimeout(res2, 1000));
@@ -1078,7 +1079,6 @@ async function genFull() {
       if (st.err) throw new Error('生成失败：' + st.err);
       if (st.done) break;
     }
-    clearActiveTask();
     genLog(`生成完毕（${Math.floor((Date.now() - t0) / 1000)} 秒）`);
     const out = JSON.parse(largestJSON(llmText));
     const idBySurface = {};
@@ -1089,7 +1089,7 @@ async function genFull() {
     const problems = validateLocally(out, words, true);
     if (problems.length) throw new Error('材料校验未通过：' + problems.join('；'));
     try {
-      await api(`/lessons/${LESSON.lesson.id}/materials`, {
+      await api(`/lessons/${lessonID}/materials`, {
         method: 'POST',
         body: JSON.stringify(sanitizeOutput(out)),
       });
@@ -1097,8 +1097,9 @@ async function genFull() {
       if (!String(e2.message).includes('已生成')) throw e2; // 409 已存在 = 幂等成功
       genLog('对话/短文此前已生成，直接使用');
     }
+    clearActiveTask(started.task_id);
     genLog('落库成功');
-    LESSON = await api('/lessons/' + LESSON.lesson.id);
+    LESSON = await api('/lessons/' + lessonID);
     VIEW = 'material'; CUR_MAT = 0;
     go('learn'); renderLearn();
   } catch (e) {
@@ -1143,7 +1144,9 @@ function saveActiveTask(taskID, lessonID, mode) {
 function getActiveTask() {
   try { return JSON.parse(localStorage.getItem('ts_task')); } catch { return null; }
 }
-function clearActiveTask() { localStorage.removeItem('ts_task'); }
+function clearActiveTask(taskID) {
+  if (getActiveTask()?.task_id === taskID) localStorage.removeItem('ts_task');
+}
 
 // checkActiveTask 首页状态卡：进行中显示进度（点击回生成屏），完成显示结果入口
 async function checkActiveTask() {
@@ -1162,16 +1165,11 @@ async function checkActiveTask() {
   if (st.done && !st.err) {
     $('gen-status-text').innerHTML = `「${label}」✅ 生成完成（${st.chars} 字符）`;
     btn.textContent = '查看结果';
-    btn.onclick = async () => {
-      clearActiveTask();
-      LESSON = await api('/lessons/' + t.lesson_id);
-      if (t.mode === 'phrases') { VIEW = 'phrases'; go('learn'); renderPhrasesView(); }
-      else { VIEW = 'material'; CUR_MAT = 0; go('learn'); renderLearn(); }
-    };
+    btn.onclick = () => resumeActiveGen();
   } else if (st.err) {
     $('gen-status-text').textContent = `「${label}」生成失败：${st.err}`;
     btn.textContent = '返回重试';
-    btn.onclick = () => { clearActiveTask(); go('create'); };
+    btn.onclick = () => { clearActiveTask(t.task_id); go('create'); };
   } else {
     const sec = Math.floor(st.elapsed_ms / 1000);
     $('gen-status-text').innerHTML =
@@ -1203,7 +1201,6 @@ async function resumeActiveGen() {
       if (st.err) throw new Error(st.err);
       if (st.done) break;
     }
-    clearActiveTask();
     $('gen-preview').textContent = '';
     const out = JSON.parse(largestJSON(llmText));
     const full = await api('/lessons/' + t.lesson_id);
@@ -1220,6 +1217,7 @@ async function resumeActiveGen() {
         body: JSON.stringify(t.mode === 'phrases' ? { mode: 'phrases', ...sanitizeOutput(out) } : sanitizeOutput(out)),
       });
     } catch (e2) { if (!String(e2.message).includes('已生成')) throw e2; }
+    clearActiveTask(t.task_id);
     LESSON = await api('/lessons/' + t.lesson_id);
     if (t.mode === 'phrases') { VIEW = 'phrases'; go('learn'); renderPhrasesView(); }
     else { VIEW = 'material'; CUR_MAT = 0; go('learn'); renderLearn(); }
@@ -1228,7 +1226,7 @@ async function resumeActiveGen() {
     $('gen-title').textContent = '生成失败';
     $('gen-back').style.display = 'block';
     $('gen-back').textContent = '返回首页';
-    $('gen-back').onclick = () => { clearActiveTask(); goBack(); };
+    $('gen-back').onclick = goBack;
   }
 }
 
@@ -1449,6 +1447,7 @@ async function submitWords() {
 
     // 2. LLM 生成材料（校验未通过自动重试一次；后台任务 + 轮询不丢进度）
     let out = null, lastProblems = [];
+    let taskID;
     for (let attempt = 1; attempt <= 2 && !out; attempt++) {
       if (attempt === 2) {
         genLog('首次输出未达标（' + lastProblems.length + ' 项问题），自动重试一次…');
@@ -1459,7 +1458,7 @@ async function submitWords() {
       let llmText = '', fullLen = 0, llmErr = '';
       const t0 = Date.now();
       $('gen-preview').style.display = 'block';
-      const taskID = await startGen(lessonID, prompt);
+      taskID = await startGen(lessonID, prompt);
       saveActiveTask(taskID, lessonID, 'full');
       genLog('生成任务已启动（服务端后台执行，刷新页面也不会中断）');
       // 轮询循环
@@ -1501,7 +1500,6 @@ async function submitWords() {
     }
     if (!out) throw new Error('材料校验未通过（已自动重试一次）：' + lastProblems.join('；'));
     $('gen-preview').textContent = '';
-    clearActiveTask();
     genLog('校验通过，上传落库…');
 
     // 4. 上传（白名单净化后的干净结构；同材料已生成 = 幂等成功直接使用）
@@ -1512,6 +1510,7 @@ async function submitWords() {
       if (!String(e2.message).includes('已生成')) throw e2;
       genLog('对话/短文此前已生成，直接使用');
     }
+    clearActiveTask(taskID);
 
     if (CUR_SCREEN === 'gen') {
       LESSON = await api('/lessons/' + lessonID);
@@ -3471,12 +3470,14 @@ function renderNbTabs() {
 
 // 顶部操作区吸顶：下滑收起让出屏幕，向上滑动自动浮出（不用滚回顶部点全播等按钮）
 // 触发参考 Headroom.js 与移动端浏览器工具栏：留方向死区 + 累计位移，轻微抖动不让栏体闪现
-const NB_HEAD_TOP = 80;   // 顶部安全区：距顶 80px 内始终展示
-const NB_HEAD_SHOW = 24;  // 累计上滑 24px 才浮出
-const NB_HEAD_HIDE = 12;  // 累计下滑 12px 才收起
+const NB_HEAD_TOP = 96;   // 顶部安全区：距顶 96px 内始终展示
+const NB_HEAD_SHOW = 36;  // 累计上滑 36px 才浮出
+const NB_HEAD_HIDE = 48;  // 累计下滑 48px 才收起
+const NB_HEAD_LOCK = 180; // 切换后短暂锁定，避免滚动惯性造成连闪
 let nbHeadLastY = 0;
 let nbHeadAcc = 0;
 let nbHeadDir = 0;
+let nbHeadLastToggle = 0;
 function nbHeadMeasure() {
   const hdr = document.querySelector('header');
   if (hdr) document.documentElement.style.setProperty('--hdr-h', hdr.offsetHeight + 'px');
@@ -3485,6 +3486,7 @@ function nbHeadReset() {
   nbHeadLastY = Math.max(0, window.scrollY);
   nbHeadAcc = 0;
   nbHeadDir = 0;
+  nbHeadLastToggle = 0;
   const head = $('nb-headpin');
   if (!head) return;
   head.classList.remove('hide');
@@ -3498,6 +3500,8 @@ function nbHeadOnScroll() {
   const dy = y - nbHeadLastY;
   if (!dy) return;
   nbHeadLastY = y;
+  const now = performance.now();
+  if (now - nbHeadLastToggle < NB_HEAD_LOCK) { nbHeadAcc = 0; return; }
   const dir = dy > 0 ? 1 : -1; // 1=下滑（收起），-1=上滑（浮出）
   if (dir !== nbHeadDir) { nbHeadDir = dir; nbHeadAcc = 0; }
   nbHeadAcc += Math.abs(dy);
@@ -3511,11 +3515,13 @@ function nbHeadOnScroll() {
       head.classList.add('hide');
       head.classList.remove('floating');
       nbHeadAcc = 0;
+      nbHeadLastToggle = now;
     }
   } else if (dir < 0 && nbHeadAcc >= NB_HEAD_SHOW) {
     head.classList.remove('hide');
     head.classList.add('floating');
     nbHeadAcc = 0;
+    nbHeadLastToggle = now;
   }
 }
 addEventListener('scroll', nbHeadOnScroll, { passive: true });
@@ -5111,6 +5117,7 @@ async function aiRun(q, bub) {
   const rep = bub.querySelector('.ai-reply');
   $('ai-send').disabled = true;
   let reply = '', reasoning = '';
+  let replyFrame = null;
   try {
     const r = await fetch('/api/v1/ai/ask', {
       method: 'POST',
@@ -5146,7 +5153,12 @@ async function aiRun(q, bub) {
         } else if (ev === 'text') {
           reply += JSON.parse(data);
           if (!rep.dataset.on) { rep.dataset.on = '1'; thk.style.display = 'none'; live.hidden = true; }
-          rep.innerHTML = mdRender(reply); // 不跟随滚动：内容增长时不把视图拉到末尾
+          if (replyFrame === null) {
+            replyFrame = requestAnimationFrame(() => {
+              replyFrame = null;
+              rep.innerHTML = mdRender(reply); // 不跟随滚动：内容增长时不把视图拉到末尾
+            });
+          }
         } else if (ev === 'done') {
           const j = JSON.parse(data);
           reply = j.reply || reply;
@@ -5180,6 +5192,7 @@ async function aiRun(q, bub) {
     btn.onclick = () => aiRun(q, bub);
     rep.appendChild(btn);
   } finally {
+    if (replyFrame !== null) cancelAnimationFrame(replyFrame);
     $('ai-send').disabled = false;
   }
 }
@@ -5854,6 +5867,10 @@ const GRA_DRILLS = {
   },
 };
 
+function graPatternHTML(pattern) {
+  return esc(pattern || '').replace(/(＜[^＜＞]*＞)/g, '<span class="gra-nowrap">$1</span>');
+}
+
 function graPointHTML(p, open) {
   const ask = (p.section || 'grammar') === 'grammar'
     ? '<button class="ai-ask gra-ask" title="就这个语法点问 AI">问AI</button>' : '';
@@ -5872,7 +5889,7 @@ function graPointHTML(p, open) {
     <div class="gra-point-head">
       <button class="gra-head-toggle" aria-expanded="${open}">
         <span class="gra-seq">${p.seq}</span>
-        <span class="gra-pattern">${esc(p.pattern)}</span>
+        <span class="gra-pattern">${graPatternHTML(p.pattern)}</span>
         <span class="gra-chev">▾</span>
       </button>${clipBtn}${ask}
     </div>
@@ -7343,18 +7360,29 @@ async function goRecite() {
   go('recite');
   if (!REC_LIST.length) $('rec-list').innerHTML = '<p class="hint">载入中…</p>';
   if (!LIS_LIST.length) $('lis-list').innerHTML = '<p class="hint">载入中…</p>';
-  try {
-    const [r1, r2] = await Promise.all([api('/recitation/lessons'), api('/listening/lessons')]);
-    REC_LIST = r1.items || [];
-    LIS_LIST = r2.items || [];
-  } catch (e) {
-    if (!REC_LIST.length) $('rec-list').innerHTML = `<p class="hint">载入失败：${esc(e.message)}</p>`;
-    if (!LIS_LIST.length) $('lis-list').innerHTML = `<p class="hint">载入失败：${esc(e.message)}</p>`;
-    return;
-  }
-  recRenderList();
-  lisRenderList();
   setRecTab(REC_TAB);
+
+  function showLoadError(listId, error, hasCache, renderList) {
+    const box = $(listId);
+    const message = `<p class="hint">载入失败：${esc(error.message)}</p>`;
+    if (hasCache) {
+      renderList();
+      box.insertAdjacentHTML('afterbegin', message);
+    } else {
+      box.innerHTML = message;
+    }
+  }
+
+  await Promise.allSettled([
+    api('/recitation/lessons').then(r => {
+      REC_LIST = r.items || [];
+      recRenderList();
+    }, e => showLoadError('rec-list', e, REC_LIST.length, recRenderList)),
+    api('/listening/lessons').then(r => {
+      LIS_LIST = r.items || [];
+      lisRenderList();
+    }, e => showLoadError('lis-list', e, LIS_LIST.length, lisRenderList)),
+  ]);
 }
 async function openRec(id, opts = {}) {
   stopPlay();
@@ -7427,7 +7455,7 @@ let LIS = null;
 let LIS_AUDIO = null;
 let LIS_SEC = null;      // 正在播放的大题 no
 let LIS_STOP_MS = 0;     // 播到此处自动停（大题结束/单句结束）
-let LIS_MODE = {};       // section_no → {answers, submitted, showZh}
+let LIS_MODE = {};       // section_no → {answers, submitted, submitting, results, showZh}
 let REC_TAB = localStorage.getItem('ts_rec_tab') || 'text';
 
 function setRecTab(tab) {
@@ -7478,6 +7506,7 @@ async function openListen(id) {
     LIS_MODE[s.section_no] = {
       answers: s.progress ? Object.assign({}, s.progress.answers) : {},
       submitted: !!s.progress,
+      submitting: false,
       results: null,
       showZh: false,
     };
@@ -7617,7 +7646,7 @@ function lisOptions(s, q, st) {
       else if (your === o.key) cls += ' wrong';
     }
     const label = o.key === o.text ? esc(o.text) : `<b>${esc(o.key)}</b><span>${esc(o.text)}</span>`;
-    return `<button class="${cls}" data-lis-ans data-sec="${s.section_no}" data-q="${q.question_no}" data-key="${esc(o.key)}"${st.submitted ? ' disabled' : ''}>${label}</button>`;
+    return `<button class="${cls}" data-lis-ans data-sec="${s.section_no}" data-q="${q.question_no}" data-key="${esc(o.key)}"${st.submitted || st.submitting ? ' disabled' : ''}>${label}</button>`;
   }).join('');
 }
 function lisRender() {
@@ -7632,7 +7661,7 @@ function lisRender() {
       const your = st.answers[String(q.question_no)] || '';
       const res = st.results && st.results[q.question_no];
       const body = s.kind === 'text'
-        ? `<div class="lis-text-row"><input class="lis-text" data-lis-text data-sec="${s.section_no}" data-q="${q.question_no}" value="${esc(your)}" placeholder="输入答案"${st.submitted ? ' disabled' : ''}>${st.submitted ? `<span class="lis-text-ans${res && !res.correct ? ' bad' : ''}">正确答案：${esc(lisAnsText(q.answer))}${res && !res.correct ? ` · 你的：${esc(res.your)}` : ''}</span>` : ''}</div>`
+        ? `<div class="lis-text-row"><input class="lis-text" data-lis-text data-sec="${s.section_no}" data-q="${q.question_no}" value="${esc(your)}" placeholder="输入答案"${st.submitted || st.submitting ? ' disabled' : ''}>${st.submitted ? `<span class="lis-text-ans${res && !res.correct ? ' bad' : ''}">正确答案：${esc(lisAnsText(q.answer))}${res && !res.correct ? ` · 你的：${esc(res.your)}` : ''}</span>` : ''}</div>`
         : `<div class="lis-options">${lisOptions(s, q, st)}</div>`;
       return `<div class="lis-q">
         <div class="lis-q-prompt"><span class="lis-q-no">${q.question_no}</span>${esc(q.prompt)}</div>
@@ -7644,7 +7673,7 @@ function lisRender() {
       : '';
     const submit = st.submitted
       ? '<div class="lis-submit"><span class="hint">已提交，答案已记入账号。</span></div>'
-      : `<div class="lis-submit"><button class="btn accent" data-lis-submit="${s.section_no}">提交答案</button><span class="hint">提交后判分并揭晓原文</span></div>`;
+      : `<div class="lis-submit"><button class="btn accent" data-lis-submit="${s.section_no}"${st.submitting ? ' disabled' : ''}>${st.submitting ? '提交中…' : '提交答案'}</button><span class="hint">提交后判分并揭晓原文</span></div>`;
     const transcript = st.submitted ? `<div class="lis-transcript">
         <div class="lis-trans-head">
           <span>原文 · 点句子重听</span>
@@ -7674,25 +7703,44 @@ function lisRender() {
   }).join('');
   syncLisPlayBtns();
 }
+function lisSyncSubmitControls(no, submitting) {
+  const section = document.getElementById('lis-sec-' + no);
+  if (!section) return;
+  section.querySelectorAll('[data-lis-text], [data-lis-ans], [data-lis-submit]').forEach(el => {
+    el.disabled = submitting;
+  });
+  const button = section.querySelector('[data-lis-submit]');
+  if (button) button.textContent = submitting ? '提交中…' : '提交答案';
+}
 async function lisSubmit(no) {
   const s = lisSec(no);
   const st = s && LIS_MODE[s.section_no];
-  if (!s || !st || st.submitted) return;
+  if (!st || st.submitted || st.submitting) return;
   const missing = s.questions.filter(q => !st.answers[String(q.question_no)]);
   if (missing.length) { toast(`还有 ${missing.length} 题未作答`); return; }
+  st.submitting = true;
+  const answers = { ...st.answers };
+  lisSyncSubmitControls(s.section_no, true);
   let r;
   try {
     r = await api(`/listening/lessons/${LIS.lesson.id}/sections/${s.section_no}/submit`, {
       method: 'POST',
-      body: JSON.stringify({ answers: st.answers }),
+      body: JSON.stringify({ answers }),
     });
-  } catch (e) { toast(e.message); return; }
+  } catch (e) {
+    st.submitting = false;
+    if (LIS_MODE[s.section_no] === st) lisSyncSubmitControls(s.section_no, false);
+    toast(e.message);
+    return;
+  }
   const byNo = {};
   (r.results || []).forEach(x => { byNo[x.question_no] = x; });
   s.questions.forEach(q => { if (byNo[q.question_no]) q.answer = byNo[q.question_no].answer; });
   st.results = byNo;
   st.submitted = true;
-  s.progress = { answers: Object.assign({}, st.answers), score: r.score, total: r.total };
+  st.submitting = false;
+  s.progress = { answers, score: r.score, total: r.total };
+  if (LIS_MODE[s.section_no] !== st) return;
   const it = LIS_LIST.find(x => x.id === LIS.lesson.id);
   if (it) {
     it.done_count = LIS.sections.filter(x => LIS_MODE[x.section_no].submitted).length;
@@ -7707,7 +7755,7 @@ $('lis-sections') && $('lis-sections').addEventListener('input', e => {
   const t = e.target.closest('[data-lis-text]');
   if (!t || t.disabled) return;
   const st = LIS_MODE[+t.dataset.sec];
-  if (!st || st.submitted) return;
+  if (!st || st.submitted || st.submitting) return;
   const k = String(t.dataset.q);
   if (t.value.trim()) st.answers[k] = t.value.trim(); else delete st.answers[k];
   const s = lisSec(t.dataset.sec);
@@ -7719,7 +7767,7 @@ $('lis-sections') && $('lis-sections').addEventListener('click', e => {
   const ans = t.closest('[data-lis-ans]');
   if (ans) {
     const st = LIS_MODE[+ans.dataset.sec];
-    if (st && !st.submitted) {
+    if (st && !st.submitted && !st.submitting) {
       st.answers[String(ans.dataset.q)] = ans.dataset.key;
       lisRender();
     }
@@ -7747,6 +7795,7 @@ const TRAIN = {
   startedAt: 0, hint: 0, attempt: 0, audio: null, raf: 0, audioCache: new Map(),
   rec: null, stream: null, chunks: [], timer: 0, tick: 0, t0: 0,
   stats: { listenOk: 0, reciteOk: 0, pending: 0 },
+  saveQueue: Promise.resolve(),
 };
 
 function trainLessonHint() {
@@ -7919,7 +7968,7 @@ function trainListenDone() {
   const critWrong = kws.some(x => x.critical && !x.ok);
   const passed = (!meaning || meaning.ok) && kwWrong <= 1 && !critWrong;
   if (passed) TRAIN.stats.listenOk++;
-  trainPost('listen', passed).catch(() => {});
+  trainPost('listen', passed);
   trainReveal(passed, kwWrong, critWrong);
 }
 
@@ -7952,7 +8001,7 @@ function trainReveal(passed, kwWrong, critWrong) {
   $('train-rec').onclick = trainReciteStart;
   $('train-skip').onclick = () => {
     TRAIN.stats.pending++;
-    trainPost('recite', false, { self: true }).catch(() => {});
+    trainPost('recite', false, { self: true });
     trainReciteDone(true);
   };
 }
@@ -7983,7 +8032,7 @@ function trainReciteStart() {
   $('train-replay2').onclick = () => trainPlayLineOnce(it);
   $('train-noself').onclick = () => {
     TRAIN.stats.pending++;
-    trainPost('recite', false, { self: true }).catch(() => {});
+    trainPost('recite', false, { self: true });
     trainReciteDone(true);
   };
 }
@@ -8184,14 +8233,14 @@ function trainReciteJudge(text) {
   if (correct) {
     TRAIN.stats.reciteOk++;
     const hinted = TRAIN.hint > 0;
-    trainPost('recite', true, { hinted }).catch(() => {});
+    trainPost('recite', true, { hinted });
     trainReciteDone(false, score, text, hinted);
     return;
   }
   TRAIN.attempt++;
   if (TRAIN.attempt >= 2) {
     TRAIN.stats.pending++;
-    trainPost('recite', false).catch(() => {});
+    trainPost('recite', false);
     trainReciteDone(true, score, text);
     return;
   }
@@ -8228,12 +8277,12 @@ function trainReciteDone(pending, score, text, hinted) {
 
 function trainPost(kind, passed, extra) {
   const line = TRAIN.line;
-  return api('/training/result', {
-    method: 'POST',
-    body: JSON.stringify(Object.assign({
-      lesson_id: line.lesson_id, line_no: line.line_no, kind, passed,
-    }, extra || {})),
-  });
+  const body = JSON.stringify(Object.assign({
+    lesson_id: line.lesson_id, line_no: line.line_no, kind, passed,
+  }, extra || {}));
+  TRAIN.saveQueue = TRAIN.saveQueue
+    .then(() => api('/training/result', { method: 'POST', body }))
+    .catch(() => toast('训练结果保存失败'));
 }
 
 function trainDone(byTime) {
@@ -10540,7 +10589,6 @@ $('rec-tabs').addEventListener('click', e => {
   if (b) setRecTab(b.dataset.tab);
 });
 $('home-train-btn') && ($('home-train-btn').onclick = goTraining);
-setTimeout(() => { try { trainRefreshHome(); } catch (e) {} }, 1500);
 $('lis-list').addEventListener('click', e => {
   const el = e.target.closest('.rec-item');
   if (el) openListen(el.dataset.id);

@@ -504,15 +504,38 @@ func (h *Handler) Result(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	today := h.today()
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO recitation_train (user_id, lesson_id, line_no)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (user_id, lesson_id, line_no) DO NOTHING`,
+		uid, req.LessonID, req.LineNo)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+
 	var listenLevel, reciteLevel, reciteStep int
 	var recentRaw []byte
 	var pending bool
 	var lastListen, lastRecite *time.Time
-	err := h.pool.QueryRow(ctx, `
-		SELECT listen_level, listen_recent, recite_level, recite_step, pending, last_listen_at, last_recite_at
-		FROM recitation_train WHERE user_id = $1 AND lesson_id = $2 AND line_no = $3`,
-		uid, req.LessonID, req.LineNo).Scan(&listenLevel, &recentRaw, &reciteLevel, &reciteStep, &pending, &lastListen, &lastRecite)
-	if err != nil && err != pgx.ErrNoRows {
+	var listenDueP, reciteDueP *time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT listen_level, listen_recent, recite_level, recite_step, pending,
+		       last_listen_at, last_recite_at, listen_due, recite_due
+		FROM recitation_train WHERE user_id = $1 AND lesson_id = $2 AND line_no = $3
+		FOR UPDATE`, uid, req.LessonID, req.LineNo).Scan(
+		&listenLevel, &recentRaw, &reciteLevel, &reciteStep, &pending,
+		&lastListen, &lastRecite, &listenDueP, &reciteDueP)
+	if err != nil {
+		_ = tx.Rollback(ctx)
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
 	}
@@ -522,11 +545,6 @@ func (h *Handler) Result(w http.ResponseWriter, r *http.Request) {
 	}
 	listenDue := time.Time{}
 	reciteDue := time.Time{}
-	var listenDueP, reciteDueP *time.Time
-	_ = h.pool.QueryRow(ctx, `
-		SELECT listen_due, recite_due FROM recitation_train
-		WHERE user_id = $1 AND lesson_id = $2 AND line_no = $3`,
-		uid, req.LessonID, req.LineNo).Scan(&listenDueP, &reciteDueP)
 	if listenDueP != nil {
 		listenDue = *listenDueP
 	}
@@ -596,25 +614,20 @@ func (h *Handler) Result(w http.ResponseWriter, r *http.Request) {
 	if !reciteDue.IsZero() {
 		reciteArg = reciteDue
 	}
-	_, err = h.pool.Exec(ctx, `
-		INSERT INTO recitation_train
-		  (user_id, lesson_id, line_no, listen_level, listen_recent, listen_due,
-		   recite_level, recite_step, recite_due, pending, last_listen_at, last_recite_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
-		ON CONFLICT (user_id, lesson_id, line_no) DO UPDATE SET
-		  listen_level = EXCLUDED.listen_level,
-		  listen_recent = EXCLUDED.listen_recent,
-		  listen_due = EXCLUDED.listen_due,
-		  recite_level = EXCLUDED.recite_level,
-		  recite_step = EXCLUDED.recite_step,
-		  recite_due = EXCLUDED.recite_due,
-		  pending = EXCLUDED.pending,
-		  last_listen_at = COALESCE(EXCLUDED.last_listen_at, recitation_train.last_listen_at),
-		  last_recite_at = COALESCE(EXCLUDED.last_recite_at, recitation_train.last_recite_at),
-		  updated_at = now()`,
+	_, err = tx.Exec(ctx, `
+		UPDATE recitation_train SET
+		  listen_level = $4, listen_recent = $5, listen_due = $6,
+		  recite_level = $7, recite_step = $8, recite_due = $9, pending = $10,
+		  last_listen_at = $11, last_recite_at = $12, updated_at = statement_timestamp()
+		WHERE user_id = $1 AND lesson_id = $2 AND line_no = $3`,
 		uid, req.LessonID, req.LineNo, listenLevel, recentJSON, listenArg,
 		reciteLevel, reciteStep, reciteArg, pending, lastListen, lastRecite)
 	if err != nil {
+		_ = tx.Rollback(ctx)
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
 	}

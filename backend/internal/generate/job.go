@@ -60,7 +60,8 @@ func (t *jobTask) append(s string) { t.mu.Lock(); t.buf.WriteString(s); t.mu.Unl
 func (t *jobTask) finish()         { t.mu.Lock(); t.done = true; t.mu.Unlock() }
 func (t *jobTask) setErr(m string) { t.mu.Lock(); t.errMsg = m; t.done = true; t.mu.Unlock() }
 func (t *jobTask) snapshot() (text string, done bool, errMsg string, elapsed time.Duration) {
-	t.mu.Lock(); defer t.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.buf.String(), t.done, t.errMsg, time.Since(t.started)
 }
 
@@ -182,7 +183,9 @@ func (h *JobHandler) run(jobID, userID, lessonID, model, target string, body []b
 
 	// 定期落库（2s），重启后仍能取回已产出部分
 	stop := make(chan struct{})
+	persisterDone := make(chan struct{})
 	go func() {
+		defer close(persisterDone)
 		tick := time.NewTicker(2 * time.Second)
 		defer tick.Stop()
 		for {
@@ -218,10 +221,14 @@ func (h *JobHandler) run(jobID, userID, lessonID, model, target string, body []b
 		}
 	}
 	close(stop)
+	persistFinal := func(status, errMsg string) {
+		<-persisterDone
+		persist(status, errMsg)
+	}
 
 	if err := scanner.Err(); err != nil {
 		t.setErr("读取上游中断: " + err.Error())
-		persist("failed", "读取上游中断: "+err.Error())
+		persistFinal("failed", "读取上游中断: "+err.Error())
 		h.logCall(userID, lessonID, model, t)
 		return
 	}
@@ -229,9 +236,9 @@ func (h *JobHandler) run(jobID, userID, lessonID, model, target string, body []b
 	text, _, _, _ := t.snapshot()
 	if strings.TrimSpace(text) == "" {
 		t.setErr("上游返回为空")
-		persist("failed", "上游返回为空")
+		persistFinal("failed", "上游返回为空")
 	} else {
-		persist("succeeded", "")
+		persistFinal("succeeded", "")
 	}
 	h.logCall(userID, lessonID, model, t)
 }

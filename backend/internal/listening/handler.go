@@ -283,20 +283,23 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
 	}
+	defer rows.Close()
 	var keys []int
 	var answers []string
 	for rows.Next() {
 		var no int
 		var ans string
 		if err := rows.Scan(&no, &ans); err != nil {
-			rows.Close()
 			httpx.Err(w, httpx.Internal(err.Error()))
 			return
 		}
 		keys = append(keys, no)
 		answers = append(answers, ans)
 	}
-	rows.Close()
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	if len(keys) == 0 {
 		httpx.Err(w, httpx.NotFound("大题不存在"))
 		return
