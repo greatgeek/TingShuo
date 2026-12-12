@@ -30,16 +30,14 @@ import (
 	"github.com/greatgeek/TingShuo/backend/pkg/doubaopod"
 	"github.com/greatgeek/TingShuo/backend/pkg/storage"
 	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // engineVer 进缓存 key：改 prompt/校验/音色/合成文本策略后 bump，让旧缓存不再命中。
 const engineVer = "doubao-podcast-v16-mix"
 
-var (
-	genLim   = httpx.NewLimiter(5, 10) // 每用户 5/分钟（播客会话成本高）
-	genDaily = httpx.NewDailyQuota(20) // 每用户 20/天
-)
+var genLim = httpx.NewLimiter(5, 10)
 
 // 角色：a=思思（女主持），b=xudong（男主持）。两人均可说中文或日语。
 const (
@@ -263,9 +261,12 @@ func (h *Handler) generate(ctx context.Context, userID, lessonID, dirID string, 
 		`SELECT id, duration_ms, rounds, timeline, srt FROM podcast_episode WHERE cache_key=$1`, ck).
 		Scan(&epID, &durationMS, &rounds, &tlJSON, &srt); err == nil {
 		var tl []Segment
-		json.Unmarshal(tlJSON, &tl)
-		prog(Prog{Status: JobDone, Stage: "已有成片，直接复用"})
+		if err := json.Unmarshal(tlJSON, &tl); err != nil {
+			return nil, err
+		}
 		return &Meta{EpisodeID: epID, Cached: true, Timeline: tl, SRT: srt, DurationMS: int64(durationMS), Rounds: rounds}, nil
+	} else if err != pgx.ErrNoRows {
+		return nil, err
 	}
 
 	segs := len(planSegments(in.Words))

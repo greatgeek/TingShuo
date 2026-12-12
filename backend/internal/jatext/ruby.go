@@ -1,6 +1,6 @@
 // 振り仮名增强（FR-2.12）：kagome 分词 + 词典读音 → ruby_tokens；
 // LLM 整句假名仅作交叉校验参考，不一致记 warning，不阻塞落库。
-package generate
+package jatext
 
 import (
 	"encoding/json"

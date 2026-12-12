@@ -12,9 +12,9 @@ import (
 
 // GenerationOutput 是客户端 LLM 生成的完整材料包。
 type GenerationOutput struct {
-	Materials     []MaterialGen       `json:"materials"`
-	QAItems        []QAItemGen         `json:"qa_items"`
-	Substitutions  []SubstitutionGen   `json:"substitution_items"`
+	Materials      []MaterialGen      `json:"materials"`
+	QAItems        []QAItemGen        `json:"qa_items"`
+	Substitutions  []SubstitutionGen  `json:"substitution_items"`
 	WordOccurrence map[string]WordOcc `json:"word_occurrence"`
 }
 
@@ -41,16 +41,24 @@ type SentenceGen struct {
 	ParaNo      int     `json:"para_no"`
 }
 
+// 短语允许同文异读，按假名区分。对话和短文沿用文本去重。
+func (s SentenceGen) dedupKey(kind string) [2]string {
+	if kind == "phrases" {
+		return [2]string{s.Text, s.Kana}
+	}
+	return [2]string{s.Text, ""}
+}
+
 type QAItemGen struct {
-	Prompt    string `json:"prompt"`
-	Answer    string `json:"answer"`
-	PromptZh  string `json:"prompt_translation"`
+	Prompt   string `json:"prompt"`
+	Answer   string `json:"answer"`
+	PromptZh string `json:"prompt_translation"`
 }
 
 type SubstitutionGen struct {
-	WordID    string `json:"word_id"`
+	WordID   string `json:"word_id"`
 	PromptZh string `json:"prompt_zh"`
-	Answer    string `json:"answer"`
+	Answer   string `json:"answer"`
 }
 
 // WordOccurrence 复现表条目：数组 = 出现的句 ID 列表；"skipped: 原因" = 无法自然使用（FR-2.8）。
@@ -112,9 +120,9 @@ func (o *WordOcc) UnmarshalJSON(b []byte) error {
 // ---- 校验（AC-2.1/2.2/2.3）----
 
 const (
-	MinSentencesPerMaterial = 8  // §5.3：对话每段 8—12 句、短文 8—12 句
+	MinSentencesPerMaterial = 8 // §5.3：对话每段 8—12 句、短文 8—12 句
 	MaxSentencesPerMaterial = 12
-	MinPhrases              = 1  // 生词短语：句数 = 词数（1—40）
+	MinPhrases              = 1 // 生词短语：句数 = 词数（1—40）
 	MaxPhrases              = 40
 	QAItemCount             = 5 // FR-2.4
 	SubstitutionCount       = 5 // FR-2.5
@@ -145,7 +153,7 @@ func (out GenerationOutput) Validate(words map[string]bool, strict bool) []strin
 		default:
 			problems = append(problems, fmt.Sprintf("材料 %q 的 type 非法：%q（须 dialogue/passage/phrases）", m.ID, m.Type))
 		}
-		textSeen := map[string]bool{} // 同材料内句子文本唯一（重复输出是模型退化，handler 已先行去重）
+		textSeen := map[[2]string]bool{} // 同材料内句子文本唯一（重复输出是模型退化，handler 已先行去重）
 		for _, s := range m.Sentences {
 			if strings.TrimSpace(s.Text) == "" {
 				problems = append(problems, fmt.Sprintf("材料 %q 中存在空句子（id=%s）", m.ID, s.ID))
@@ -158,10 +166,10 @@ func (out GenerationOutput) Validate(words map[string]bool, strict bool) []strin
 				problems = append(problems, fmt.Sprintf("句子临时 ID 重复：%s", s.ID))
 			}
 			sidSet[s.ID] = true
-			if textSeen[s.Text] {
+			if textSeen[s.dedupKey(m.Type)] {
 				problems = append(problems, fmt.Sprintf("材料 %q 存在文本重复的句子（id=%s）", m.ID, s.ID))
 			}
-			textSeen[s.Text] = true
+			textSeen[s.dedupKey(m.Type)] = true
 		}
 	}
 

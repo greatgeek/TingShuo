@@ -36,7 +36,6 @@ let LESSON = null;   // 当前课程全量
 let CUR_MAT = 0;     // 当前材料 tab
 let CUR_MODE = 'normal'; // 跟读/盲听/译文（重渲染后需恢复）
 let VIEW = 'material';   // material=当前材料 / fav=收藏视图
-let playing = null;  // 当前 audio
 let FAVS = new Set();    // 已收藏句子 ID
 let FAV_ITEMS = [];      // 收藏句列表（含内容）
 let FAVM = new Set();    // 已收藏材料 ID
@@ -68,7 +67,7 @@ let HIST_BASE = false; // 本页会话的首条历史已登记
 let HIST_DEPTH = 0;    // 当前屏在会话历史里的深度（0 = 起点）
 
 function histState(name) {
-  return { tsSid: HIST_SID, tsScreen: name, tsDepth: HIST_DEPTH, tsGenFrom: GEN_FROM };
+  return { ...screens.entry(name), tsSid: HIST_SID, tsScreen: name, tsDepth: HIST_DEPTH, tsGenFrom: GEN_FROM };
 }
 function histOwn() {
   const s = history.state;
@@ -81,15 +80,15 @@ function registerScreen(name, replace = false) {
   if ('scrollRestoration' in history) history.scrollRestoration = SCROLL_SCREENS.has(name) ? 'manual' : 'auto';
 }
 // 列表等页面只在回退时复位。语法同屏切换和课文播放器仍使用各自的定位逻辑。
-const SCREEN_Y = new Map();
+const reloadView = performance.getEntriesByType('navigation')[0]?.type === 'reload' ? history.state : null;
+addEventListener('pagehide', () => { if (histOwn()) screens.save(CUR_SCREEN); });
 const SCROLL_SCREENS = new Set(['home', 'library', 'learn', 'notebook', 'nbres', 'recite',
-  'grammar', 'picturebook', 'study', 'game', 'dict', 'knowledge']);
+  'recite-play', 'grammar', 'picturebook', 'study', 'game', 'dict', 'knowledge']);
 let scrollRequest = 0;
 for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
   addEventListener(event, () => { scrollRequest++; }, { passive: true, capture: true });
 }
-function restoreScreenScroll(name, request) {
-  const y = SCREEN_Y.get(name);
+function restoreScreenScroll(name, request, y) {
   if (y == null) return;
   let frames = 60;
   function restore() {
@@ -101,41 +100,24 @@ function restoreScreenScroll(name, request) {
   }
   requestAnimationFrame(restore);
 }
-function applyScreen(name, returning = false) {
+function applyScreen(name, view) {
   const request = ++scrollRequest;
   if (CUR_SCREEN !== name) {
-    if (SCROLL_SCREENS.has(CUR_SCREEN)) SCREEN_Y.set(CUR_SCREEN, Math.max(0, window.scrollY));
-    clipStopAll();
-    stopPlay();
-    if (LPOD) lpodClose();
-    if (RV_AUDIO) { RV_AUDIO.pause(); RV_AUDIO = null; }
-    wsdClose(true);
-  }
-  if (CUR_SCREEN === 'quiz' && name !== 'quiz' && WS_AUDIO) { WS_AUDIO.pause(); WS_AUDIO = null; }
-  if (CUR_SCREEN === 'dict' && name !== 'dict') wsStopAudio();
-  if (CUR_SCREEN === 'recite-play' && name !== 'recite-play') recLeave();
-  if (CUR_SCREEN === 'listen-play' && name !== 'listen-play') lisLeave();
-  if (CUR_SCREEN === 'train' && name !== 'train') trainLeave();
-  if (CUR_SCREEN === 'pb-reader' && name !== 'pb-reader') pbLeaveReader();
+    stHarvestPlayed(Date.now());
+    screens.leave(CUR_SCREEN, name);
+  } else requests.cancel('open');
   assocClose(); // 联想悬浮卡片不属于任何屏，切屏时收起
   CUR_SCREEN = name;
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
   $('sc-' + name).classList.add('on');
-  if (name === 'notebook') nbHeadReset();
-  // 从问AI/查词返回课文本：恢复上次模式和底部播放器，而不是留下空壳页面
-  if (name === 'recite-play' && REC) {
-    setRecMode(REC_MODE);
-    if (REC_RETURN_SCROLL != null) {
-      const y = REC_RETURN_SCROLL;
-      REC_RETURN_SCROLL = null;
-      requestAnimationFrame(() => window.scrollTo(0, y));
-    }
-  }
   stOnScreen(name);
   updateBackBtn();
-  // 书架每次进入都会重新请求，旧卡片的高度不能用来判断渲染完成。
-  const ready = name === 'picturebook' ? pbLoadShelf() : Promise.resolve();
-  if (returning) ready.then(() => restoreScreenScroll(name, request));
+  return screens.enter(name, view).then(() => {
+    if (view && CUR_SCREEN === name && request === scrollRequest) screens.save(name);
+    if (view && SCROLL_SCREENS.has(name)) restoreScreenScroll(name, request, view.y);
+  }).catch(e => {
+    if (CUR_SCREEN === name && e.name !== 'AbortError') toast(e.message);
+  });
 }
 
 // go 切屏并登记历史：登录转换、离开 gen 中转页、同屏重入都替换当前条目
@@ -143,20 +125,22 @@ function applyScreen(name, returning = false) {
 function go(name, opts = {}) {
   if (name === 'gen' && CUR_SCREEN !== 'gen') GEN_FROM = CUR_SCREEN; // 记录中转页来源（重入 gen 不覆盖）
   const prev = CUR_SCREEN;
-  applyScreen(name, opts.returning);
+  if (histOwn() && prev !== name) screens.save(prev);
+  const ready = applyScreen(name, opts.view);
   if (!HIST_BASE || !histOwn()) { // 首个屏或历史已漂到别处：重新登记会话起点
     HIST_BASE = true;
     HIST_DEPTH = 0;
     registerScreen(name, true);
-    return;
+    return ready;
   }
-  if (name === prev && !opts.replace) return;
+  if (name === prev && !opts.replace) { screens.save(name); return ready; }
   if (opts.replace || name === 'login' || prev === 'login' || prev === 'gen') {
     registerScreen(name, true);
-    return;
+    return ready;
   }
   HIST_DEPTH += 1;
   registerScreen(name);
+  return ready;
 }
 
 // goBack 左上角返回：优先按访问顺序后退；没有站内历史时按页面树兜底
@@ -167,7 +151,7 @@ function goBack() {
     return;
   }
   const target = CUR_SCREEN === 'gen' ? GEN_FROM : (NAV_PARENT[CUR_SCREEN] || 'home');
-  go(target, { replace: true, returning: true });
+  go(target, { replace: true, view: { params: {} } });
 }
 
 // popstate：弹层先收；其余按历史条目恢复屏（旧页面会话的条目不恢复——
@@ -185,7 +169,8 @@ addEventListener('popstate', e => {
   if (!name || !$('sc-' + name)) return;
   HIST_DEPTH = st.tsDepth || 0;
   if (st.tsGenFrom) GEN_FROM = st.tsGenFrom;
-  applyScreen(name, true);
+  screens.save(CUR_SCREEN, true);
+  applyScreen(name, screens.select(st));
 });
 
 function updateBackBtn() {
@@ -222,18 +207,9 @@ async function audioErrMsg(r) {
   return msg;
 }
 
-async function fetchAuth(url, opts = {}) {
-  opts.headers = Object.assign({ Authorization: 'Bearer ' + TOKEN }, opts.headers);
-  let r = await fetch(url, opts);
-  if (r.status === 401 && (await doRefresh())) {
-    opts.headers.Authorization = 'Bearer ' + TOKEN;
-    r = await fetch(url, opts);
-  }
-  return r;
-}
-
 // playUnlock：移动端浏览器可能拒绝手势外的 play()——先静音解锁播放再恢复音量
-async function playUnlock(a) {
+async function playUnlock(a, signal) {
+  signal?.throwIfAborted();
   // 安卓 Chrome 上 'playing' 可能在监听挂载前就触发，导致静音卡死：挂载提前 + 播成后立即解除
   const unmute = () => { a.muted = false; };
   a.addEventListener('playing', unmute, { once: true });
@@ -242,6 +218,7 @@ async function playUnlock(a) {
     await a.play();
   } catch (e) {
     if (e && e.name === 'NotAllowedError') {
+      signal?.throwIfAborted();
       a.muted = true;
       await a.play();
       a.muted = false; // 播起来就够了，立刻解除，不等事件（事件可能早已错过）
@@ -262,27 +239,6 @@ function wsAudioDbg(a, tag) {
     : '';
 }
 
-// doRefresh 用 refresh_token 换新 access_token（并发 401 共享同一次刷新）
-let refreshing = null;
-async function doRefresh() {
-  if (!REFRESH) return false;
-  refreshing = refreshing || (async () => {
-    try {
-      const r = await fetch('/api/v1/auth/refresh', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: REFRESH }),
-      });
-      if (!r.ok) return false;
-      const b = await r.json();
-      TOKEN = b.access_token; localStorage.setItem(tokenKey, TOKEN);
-      return true;
-    } catch { return false; }
-    finally { setTimeout(() => (refreshing = null), 0); }
-  })();
-  return refreshing;
-}
-
 function clearSession() {
   localStorage.removeItem(tokenKey); localStorage.removeItem(refreshKey);
   localStorage.removeItem(emailKey);
@@ -292,47 +248,55 @@ function clearSession() {
 // doLogout 登出：清会话并整页重载，落回登录屏
 function doLogout() {
   stopPlay();
-  if (RV_AUDIO) { RV_AUDIO.pause(); RV_AUDIO = null; }
   clearSession();
   location.reload();
 }
 
-async function api(path, opts = {}) {
-  const isLogin = path === '/auth/login' || path === '/auth/register';
-  const call = () => fetch('/api/v1' + path, {
-    ...opts,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}),
-      ...(opts.headers || {}),
-    },
-  });
-  let r = await call();
-  // access 过期 → 自动续期并重试一次（无感续期）；登录接口的 401 不是会话失效
-  if (!isLogin && r.status === 401 && REFRESH && TOKEN) {
-    if (await doRefresh()) r = await call();
-  }
-  if (!isLogin && r.status === 401) {
-    // refresh 也失效：清会话并整页重载——所有数据已失效，
-    // 重载后 app.js 以空会话初始化，自然落在登录屏
-    clearSession();
-    location.reload();
-    throw new Error('登录已过期，请重新登录');
-  }
-  const body = await r.json().catch(() => ({}));
-  if (r.status >= 300) throw new Error(body?.error?.message || ('HTTP ' + r.status));
-  return body;
-}
-
 // ============ LLM 生成小助手（服务端持 Key 代生成，任务落 generation_job）============
-async function startGen(lessonID, prompt) {
+let generationStart = 0;
+async function startGen(lessonID, prompt, mode = 'full') {
+  const sequence = ++generationStart;
   const r = await api('/generate/start', {
     method: 'POST',
-    body: JSON.stringify({ lesson_id: lessonID, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ lesson_id: lessonID, mode, messages: [{ role: 'user', content: prompt }] }),
   });
+  if (sequence === generationStart) {
+    saveActiveTask(r.task_id, lessonID, mode);
+    if (CUR_SCREEN === 'home') checkActiveTask();
+  }
   return r.task_id;
 }
-function pollGen(id) { return api('/generate/poll?id=' + id); }
+async function pollGen(id, signal) {
+  const path = '/generate/poll?id=' + encodeURIComponent(id);
+  const st = signal ? await pollRead(path, signal, 1000) : await api(path);
+  if (typeof st.done !== 'boolean') throw new Error('生成失败');
+  return st;
+}
+
+// 新包已经以 ID 为键。旧包仅在词面唯一时映射，避免同形异读互相覆盖。
+function normalizeGenerated(out, words) {
+  const ids = new Set(words.map(w => w.id));
+  const bySurface = new Map();
+  for (const w of words) bySurface.set(w.surface, bySurface.has(w.surface) ? null : w.id);
+  const resolve = k => ids.has(k) ? k : bySurface.get(k);
+  const occ = Object.create(null);
+  for (const [key, value] of Object.entries(out.word_occurrence || {})) {
+    const id = resolve(key);
+    if (!id || id in occ) throw new Error('材料校验未通过：' + key);
+    occ[id] = value;
+  }
+  out.word_occurrence = occ;
+  for (const item of out.substitution_items || []) {
+    const id = resolve(item.word_id);
+    if (!id) throw new Error('材料校验未通过：' + item.word_id);
+    item.word_id = id;
+  }
+  return bySurface;
+}
+
+function materialExists(e, mode) {
+  return e.status === 409 && e.code === (mode === 'phrases' ? 'PHRASES_EXISTS' : 'MATERIALS_EXISTS');
+}
 
 // ============ 登录 ============
 let LOGIN_BUSY = false;
@@ -377,6 +341,10 @@ async function afterLogin() {
   hideErr('home-err');
   await Promise.allSettled([loadFavs(), loadReviewPool(), loadWordOrigins(), loadHome()]);
   try { trainRefreshHome(); } catch (e) {}
+  if (CUR_SCREEN === 'home' && reloadView?.params &&
+      ['learn', 'notebook', 'grammar', 'game', 'recite', 'recite-play', 'listen-play', 'picturebook', 'pb-reader'].includes(reloadView.tsScreen)) {
+    go(reloadView.tsScreen, { replace: true, view: reloadView });
+  }
 }
 
 // 片假名外来语原形：登录后拉一次全量缓存，生词本/影视本/背词/查词共用。
@@ -437,7 +405,6 @@ async function loadReviewPool() {
 // goHome 回首页并刷新今日课程状态（学习屏的返回入口）
 async function goHome() {
   stopPlay();
-  if (RV_AUDIO) { RV_AUDIO.pause(); RV_AUDIO = null; }
   await Promise.allSettled([loadFavs(), loadReviewPool(), loadHome()]);
 }
 
@@ -445,7 +412,18 @@ async function goHome() {
 async function switchView(v) {
   if (VIEW === v) return;
   VIEW = v; CUR_MAT = 0;
+  const request = requests.begin('learn-view');
+  stopPlay();
   if (v === 'fav') await loadFavs();
+  if (!request.current()) return;
+  renderLessonView();
+}
+
+function renderLessonView() {
+  const v = VIEW;
+  screens.save('learn');
+  $('md-blind').classList.toggle('on', CUR_MODE === 'blind');
+  $('md-zh').classList.toggle('on', CUR_MODE === 'zh');
   $('md-fav').classList.toggle('on', v === 'fav');
   // 内容切换栏高亮（收藏视图时第二栏全灭）
   $('vw-words').classList.toggle('on', v === 'words');
@@ -610,9 +588,8 @@ function clipStopAll() {
 
 function clipPauseOthers(el) {
   if (PL && !PL.paused) nbPlayPause(); // 只暂停全播，保留播放条，用户可手动继续
-  if (playing) { playing.pause(); playing = null; }
+  stopPlay();
   if (WS_AUDIO) { WS_AUDIO.pause(); WS_AUDIO = null; }
-  if (RV_AUDIO) RV_AUDIO.pause();
   document.querySelectorAll('.wclip-audio').forEach(x => {
     if (x !== el && !x.paused) x.pause();
   });
@@ -993,11 +970,7 @@ function renderPhrasesView() {
 
 // genPhrases 学习屏入口：为本课生词补生成短语包
 async function genPhrases() {
-  if (await genPhrasesCore(LESSON.lesson.id, LESSON.words || [])) {
-    LESSON = await api('/lessons/' + LESSON.lesson.id);
-    VIEW = 'phrases';
-    go('learn'); renderPhrasesView();
-  }
+  await genPhrasesCore(LESSON.lesson.id, LESSON.words || []);
 }
 
 // genPhrasesCore 短语包生成核心（LLM → 校验 → mode=phrases 上传），返回成败。
@@ -1007,29 +980,37 @@ async function genPhrases() {
 async function genPhrasesCore(lessonID, words, isRetry) {
   const t0 = Date.now();
   go('gen');
+  const run = requests.begin('generation');
+  $('gen-retry').onclick = () => genPhrasesCore(lessonID, words);
   $('gen-retry').style.display = 'none'; $('gen-back').style.display = 'none';
   $('gen-log').style.display = 'none'; $('gen-log').textContent = '';
   $('gen-title').textContent = '生词短语生成中';
   $('gen-note').innerHTML = '为每个生词写一个自然短语，通常 1—2 分钟。';
   try {
-    const full = await api('/lessons/' + lessonID);
+    const full = await api('/lessons/' + lessonID, { signal: run.signal });
+    if (!run.current()) return false;
+    const open = async cached => {
+      LESSON = cached || await api('/lessons/' + lessonID, run);
+      CUR_MAT = 0;
+      VIEW = 'phrases';
+      go('learn'); renderLessonView();
+    };
     const svWords = full.words || [];
-    if (!svWords.length) { genLog('本课无生词'); return true; }
+    if (!svWords.length) { genLog('本课无生词'); return await open(full); }
     if ((full.materials || []).some(m => m.type === 'phrases')) {
       genLog('短语包已存在，直接使用');
-      return true;
+      return await open(full);
     }
 
+    if (full.lesson.archived) throw new Error('课程不存在或不属于当前用户');
     const prompt = buildPhrasesPrompt(svWords);
     genLog('调用大模型生成短语…');
-    const started = { task_id: await startGen(lessonID, prompt) };
-    saveActiveTask(started.task_id, lessonID, 'phrases');
+    const started = { task_id: await startGen(lessonID, prompt, 'phrases') };
+    if (!run.current()) return false;
     let llmText = '';
     while (true) {
       await new Promise(res2 => setTimeout(res2, 1000));
-      let st;
-      try { st = await pollGen(started.task_id); }
-      catch (e2) { continue; }
+      const st = await pollGen(started.task_id, run.signal);
       llmText = st.text || '';
       const sec = Math.floor(st.elapsed_ms / 1000);
       $('gen-step').textContent = `已等待 ${Math.floor(sec / 60)} 分 ${sec % 60} 秒 · 已输出 ${st.chars || 0} 字符`;
@@ -1040,24 +1021,20 @@ async function genPhrasesCore(lessonID, words, isRetry) {
     const out = JSON.parse(largestJSON(llmText));
 
     // surface → word_id 重映射（与完整包同规则）
-    const idBySurface = {};
-    for (const w of svWords) idBySurface[w.surface] = w.id;
-    const occ = {};
-    for (const [k, v] of Object.entries(out.word_occurrence || {})) occ[idBySurface[k] || k] = v;
-    out.word_occurrence = occ;
+    const bySurface = normalizeGenerated(out, svWords);
 
     // 短语包自修复：LLM 偶发漏写部分词的 word_occurrence——短语包每句的
     // speaker 就是词面，可直接从句子重建缺失的复现记录（无需重试 LLM）
     const pm = (out.materials || [])[0];
     if (pm && pm.sentences) {
-      const bySpeaker = {};
-      pm.sentences.forEach(s => { if (s.speaker) bySpeaker[s.speaker] = s.id; });
+      const bySpeaker = new Map();
+      pm.sentences.forEach(s => { if (s.speaker) bySpeaker.set(s.speaker, bySpeaker.has(s.speaker) ? null : s.id); });
       let rebuilt = 0;
       for (const w of svWords) {
         const o = out.word_occurrence[w.id];
         const empty = !o || (Array.isArray(o) && o.length === 0);
-        if (empty && bySpeaker[w.surface]) {
-          out.word_occurrence[w.id] = [bySpeaker[w.surface]];
+        if (empty && bySurface.get(w.surface) && bySpeaker.get(w.surface)) {
+          out.word_occurrence[w.id] = [bySpeaker.get(w.surface)];
           rebuilt++;
         }
       }
@@ -1079,12 +1056,14 @@ async function genPhrasesCore(lessonID, words, isRetry) {
         body: JSON.stringify({ mode: 'phrases', ...sanitizeOutput(out) }),
       });
     } catch (e2) {
-      if (!String(e2.message).includes('已生成')) throw e2; // 409 已存在 = 幂等成功
+      if (!materialExists(e2, 'phrases')) throw e2; // 409 已存在 = 幂等成功
       genLog('短语包此前已生成，直接使用');
     }
+    if (!run.current()) return false;
     clearActiveTask(started.task_id);
-    return true;
+    return await open();
   } catch (e) {
+    if (!run.current()) return;
     showErr('gen-err', e.message);
     $('gen-retry').style.display = 'block';
     $('gen-retry').textContent = '↻ 重新生成';
@@ -1100,11 +1079,14 @@ async function genPhrasesCore(lessonID, words, isRetry) {
 async function genFull() {
   const words = LESSON.words || [];
   if (!words.length) return;
+  if (LESSON.lesson.archived) { toast('课程不存在或不属于当前用户'); return; }
   const level = (LESSON.lesson && LESSON.lesson.level) || 'N4';
   const t0 = Date.now();
   go('gen');
+  const run = requests.begin('generation');
   $('gen-retry').style.display = 'none'; $('gen-back').style.display = 'none';
   $('gen-log').style.display = 'none'; $('gen-log').textContent = '';
+  $('gen-retry').onclick = genFull;
   $('gen-title').textContent = '句子模式材料生成中';
   $('gen-note').innerHTML = '生成对话与短文（约 3—5 分钟），完成后这节课两种模式齐备。';
   try {
@@ -1112,13 +1094,11 @@ async function genFull() {
     genLog('调用大模型生成对话/短文…');
     const lessonID = LESSON.lesson.id;
     const started = { task_id: await startGen(lessonID, prompt) };
-    saveActiveTask(started.task_id, lessonID, 'full');
+    if (!run.current()) return false;
     let llmText = '';
     while (true) {
       await new Promise(res2 => setTimeout(res2, 1000));
-      let st;
-      try { st = await pollGen(started.task_id); }
-      catch (e2) { continue; }
+      const st = await pollGen(started.task_id, run.signal);
       llmText = st.text || '';
       const sec = Math.floor(st.elapsed_ms / 1000);
       $('gen-step').textContent = `已等待 ${Math.floor(sec / 60)} 分 ${sec % 60} 秒 · 已输出 ${st.chars || 0} 字符`;
@@ -1127,11 +1107,7 @@ async function genFull() {
     }
     genLog(`生成完毕（${Math.floor((Date.now() - t0) / 1000)} 秒）`);
     const out = JSON.parse(largestJSON(llmText));
-    const idBySurface = {};
-    for (const w of words) idBySurface[w.surface] = w.id;
-    const occ = {};
-    for (const [k, v] of Object.entries(out.word_occurrence || {})) occ[idBySurface[k] || k] = v;
-    out.word_occurrence = occ;
+    normalizeGenerated(out, words);
     const problems = validateLocally(out, words, true);
     if (problems.length) throw new Error('材料校验未通过：' + problems.join('；'));
     try {
@@ -1140,15 +1116,17 @@ async function genFull() {
         body: JSON.stringify(sanitizeOutput(out)),
       });
     } catch (e2) {
-      if (!String(e2.message).includes('已生成')) throw e2; // 409 已存在 = 幂等成功
+      if (!materialExists(e2, 'full')) throw e2; // 409 已存在 = 幂等成功
       genLog('对话/短文此前已生成，直接使用');
     }
+    if (!run.current()) return false;
     clearActiveTask(started.task_id);
     genLog('落库成功');
-    LESSON = await api('/lessons/' + lessonID);
+    LESSON = await api('/lessons/' + lessonID, { signal: run.signal });
     VIEW = 'material'; CUR_MAT = 0;
-    go('learn'); renderLearn();
+    go('learn'); renderLessonView();
   } catch (e) {
+    if (!run.current()) return;
     showErr('gen-err', e.message);
     $('gen-retry').style.display = 'block';
     $('gen-retry').textContent = '↻ 重新生成';
@@ -1183,6 +1161,7 @@ ${lines.join('\n')}
 }
 // ============ 生成任务状态（跨页面可见：离开生成屏后首页可查、可恢复） ============
 function saveActiveTask(taskID, lessonID, mode) {
+  HOME_DIRTY = true;
   localStorage.setItem('ts_task', JSON.stringify({
     task_id: taskID, lesson_id: lessonID, mode, started: Date.now(),
   }));
@@ -1191,18 +1170,23 @@ function getActiveTask() {
   try { return JSON.parse(localStorage.getItem('ts_task')); } catch { return null; }
 }
 function clearActiveTask(taskID) {
+  HOME_DIRTY = true;
   if (getActiveTask()?.task_id === taskID) localStorage.removeItem('ts_task');
 }
 
 // checkActiveTask 首页状态卡：进行中显示进度（点击回生成屏），完成显示结果入口
 async function checkActiveTask() {
+  const request = requests.begin('task-card');
   const t = getActiveTask();
   const card = $('gen-status-card');
   if (!t) { card.style.display = 'none'; return; }
   let st;
   try {
     st = await pollGen(t.task_id);
+    if (!request.current() || t.task_id !== getActiveTask()?.task_id) return;
   } catch (e) {
+    if (!request.current()) return;
+    if ([403, 404, 410].includes(e.status)) clearActiveTask(t.task_id);
     card.style.display = 'none'; return; // 任务不可查（服务重启等）——静默隐藏
   }
   card.style.display = 'block';
@@ -1229,7 +1213,8 @@ async function checkActiveTask() {
 async function resumeActiveGen() {
   const t = getActiveTask();
   if (!t) return;
-  go('gen');
+  if (CUR_SCREEN !== 'gen') go('gen');
+  const run = requests.begin('generation');
   $('gen-retry').style.display = 'none'; $('gen-back').style.display = 'none';
   $('gen-title').textContent = '材料生成中（已恢复进度）';
   $('gen-preview').style.display = 'block';
@@ -1237,9 +1222,7 @@ async function resumeActiveGen() {
     let llmText = '';
     while (true) {
       await new Promise(r => setTimeout(r, 1000));
-      let st;
-      try { st = await pollGen(t.task_id); }
-      catch (e) { continue; }
+      const st = await pollGen(t.task_id, run.signal);
       llmText = st.text || '';
       const sec = Math.floor(st.elapsed_ms / 1000);
       if (st.chars > 0) $('gen-preview').textContent = '…' + llmText.slice(-150).replace(/\s+/g, ' ');
@@ -1249,12 +1232,8 @@ async function resumeActiveGen() {
     }
     $('gen-preview').textContent = '';
     const out = JSON.parse(largestJSON(llmText));
-    const full = await api('/lessons/' + t.lesson_id);
-    const idBySurface = {};
-    for (const w of full.words) idBySurface[w.surface] = w.id;
-    const occ = {};
-    for (const [k, v] of Object.entries(out.word_occurrence || {})) occ[idBySurface[k] || k] = v;
-    out.word_occurrence = occ;
+    const full = await api('/lessons/' + t.lesson_id, { signal: run.signal });
+    normalizeGenerated(out, full.words);
     const problems = validateLocally(out, full.words, t.mode !== 'phrases');
     if (problems.length) throw new Error('材料校验未通过：' + problems.join('；'));
     try {
@@ -1262,12 +1241,15 @@ async function resumeActiveGen() {
         method: 'POST',
         body: JSON.stringify(t.mode === 'phrases' ? { mode: 'phrases', ...sanitizeOutput(out) } : sanitizeOutput(out)),
       });
-    } catch (e2) { if (!String(e2.message).includes('已生成')) throw e2; }
+    } catch (e2) { if (!materialExists(e2, t.mode)) throw e2; }
+    if (!run.current()) return false;
     clearActiveTask(t.task_id);
-    LESSON = await api('/lessons/' + t.lesson_id);
-    if (t.mode === 'phrases') { VIEW = 'phrases'; go('learn'); renderPhrasesView(); }
-    else { VIEW = 'material'; CUR_MAT = 0; go('learn'); renderLearn(); }
+    LESSON = await api('/lessons/' + t.lesson_id, { signal: run.signal });
+    VIEW = t.mode === 'phrases' ? 'phrases' : 'material';
+    CUR_MAT = 0;
+    go('learn'); renderLessonView();
   } catch (e) {
+    if (!run.current()) return;
     showErr('gen-err', e.message);
     $('gen-title').textContent = '生成失败';
     $('gen-back').style.display = 'block';
@@ -1289,17 +1271,23 @@ function renderHomeContinue() {
 }
 
 // loadHome 回到首页枢纽：今日状态 + 历史课程入口（学习屏的返回落点）
+let HOME_DIRTY = false;
 async function loadHome() {
   if (!TOKEN) { go('login'); return; } // 未登录防御：绝不停留在需鉴权的屏
   const today = localDay();
   const heroDate = (d) => d.slice(5).replace('-', '.');
-  let lessons = [];
+  const opening = requests.begin('open');
+  let lessons = [], next;
   try {
-    const list = await api('/lessons');
+    const list = await lessonPage({ signal: opening.signal });
+    next = list.next_cursor;
     lessons = list.lessons || [];
   } catch (e) {
+    if (!opening.current()) return;
     showErr('home-err', e.message); go('home'); return;
   }
+  if (CUR_SCREEN !== 'home') go('home');
+  hideErr('home-err');
   checkActiveTask(); // 首页显示进行中/已完成的生成任务（可点入）
   loadReviewCount(); // 首页显示到期复习数量（不阻塞主流程）
   loadWordStudyStatus(); // 首页背词卡片状态（不阻塞主流程）
@@ -1312,11 +1300,7 @@ async function loadHome() {
 
   const chip = $('lesson-chip'), btn = $('home-main-btn');
   const todayIt = lessons.find(x => x.date === today);
-  const openLesson = (id) => async () => {
-    LESSON = await api('/lessons/' + id);
-    VIEW = 'material'; CUR_MAT = 0;
-    go('learn'); renderLearn();
-  };
+  const openLesson = id => () => openLessonView(id);
 
   if (todayIt && todayIt.status === 'ready') {
     chip.textContent = '可学习'; chip.classList.add('ready');
@@ -1325,7 +1309,7 @@ async function loadHome() {
     $('lesson-desc').textContent = `今日课程已就绪（${todayIt.word_count} 词）`;
     btn.textContent = '▶ 继续学习';
     btn.onclick = openLesson(todayIt.lesson_id);
-    // 今日已生成时保留「新建词单」入口（重做今日：确认后删课重建）
+    // 今日已生成时保留「新建词单」入口（重做今日：确认后原子换词）
     $('home-new-btn').style.display = 'block';
   } else if (todayIt) {
     chip.textContent = '准备中'; chip.classList.remove('ready');
@@ -1348,7 +1332,9 @@ async function loadHome() {
   // 历史课程（ready 可进学习屏：重听/收藏）；默认只露最近 3 条，避免挤走教材入口
   const readyOnes = lessons.filter(x => x.status === 'ready').sort((a, b) => b.date.localeCompare(a.date));
   const hl = $('history-list');
-  const drawHistory = (expanded) => {
+  let expanded = false;
+  const drawHistory = (showAll) => {
+    expanded = showAll;
     hl.innerHTML = '';
     if (!readyOnes.length) {
       hl.innerHTML = '<p class="hint">暂无已完成的历史课程。</p>';
@@ -1374,7 +1360,25 @@ async function loadHome() {
   };
   drawHistory(false);
   renderHomeContinue();
-  go('home');
+  HOME_DIRTY = false;
+
+  // 先展示首屏。后台补齐其余页，保留用户已展开的状态以及准确的历史总数。
+  const historyRead = requests.begin('history');
+  const seen = new Set();
+  while (next && !seen.has(next)) {
+    HOME_DIRTY = true;
+    seen.add(next);
+    try {
+      const page = await lessonPage({ cursor: next, signal: historyRead.signal });
+      readyOnes.push(...(page.lessons || []).filter(x => x.status === 'ready'));
+      next = page.next_cursor;
+      HOME_DIRTY = !!next;
+      drawHistory(expanded);
+    } catch (e) {
+      if (historyRead.current()) showErr('home-err', e.message);
+      break;
+    }
+  }
 }
 
 // ============ 词单 ============
@@ -1464,15 +1468,19 @@ async function submitWords() {
   const words = parseWords($('words-input').value);
   if (words.length === 0) return showErr('create-err', '请至少输入 1 个词');
   if (words.length > 200) return showErr('create-err', '词数过多（上限 200，防误粘贴超大文本）');
+  if (GEN_MODE === 'phrases' && words.length > 40) return showErr('create-err', '短语包最多 40 词，请拆分词单后生成');
   $('gen-retry').style.display = 'none'; $('gen-back').style.display = 'none';
   $('gen-log').style.display = 'none'; $('gen-log').textContent = '';
+  $('gen-retry').onclick = submitWords;
   $('gen-title').textContent = '材料生成中';
   $('gen-note').innerHTML = '正在用大模型围绕你的词单写对话和短文，通常需要 2—5 分钟。<br>请不要关闭本页。';
   go('gen');
+  const run = requests.begin('generation');
   try {
-    // 1. 建课/复用（同日词单一致 → 直接复用；仅换了词单才确认删课重做）
+    // 1. 建课/复用（同日词单一致 → 直接复用；仅换了词单才确认归档重建）
     const today = localDay();
-    const buildBody = () => JSON.stringify({
+    const buildBody = replace_lesson_id => JSON.stringify({
+      replace_lesson_id,
       lesson_date: today, words,
       params: { scenes: ['便利店', '车站', '家'], level: $('sel-level').value },
     });
@@ -1482,39 +1490,37 @@ async function submitWords() {
       lessonID = r.lesson_id;
       genLog('课程就绪 ' + lessonID);
     } catch (e) {
-      if (!String(e.message).includes('已存在')) throw e;
-      const list = await api(`/lessons?from=${today}&to=${today}`);
-      const existing = (list.lessons || [])[0];
-      const full = await api('/lessons/' + existing.lesson_id);
-      const oldSet = new Set(full.words.map(w => w.surface));
-      const newSet = new Set(words.map(w => w.surface));
-      const sameWords = oldSet.size === newSet.size && [...newSet].every(s => oldSet.has(s));
-      if (!sameWords && existing.status === 'ready') {
-        // 只有换了词单才需要删除重做（课程与词单绑定）
+      if (!run.current()) return;
+      if (e.status !== 409 || e.code !== 'LESSON_EXISTS' || !e.body.lesson_id) throw e;
+      const existing = e.body;
+      // 兼容尚未返回 same_words 的旧响应，不能仅比较词面。
+      let same = existing.same_words;
+      if (typeof same !== 'boolean') {
+        const full = await api('/lessons/' + existing.lesson_id, run);
+        const keys = list => new Set(list.map(w => JSON.stringify([w.surface, w.reading || ''])));
+        const before = keys(full.words), after = keys(words);
+        same = before.size === after.size && [...after].every(key => before.has(key));
+      }
+      if (!same) {
         if (!confirm('今日课程的词单与本次提交不同。\n\n重新提交将删除今日课程并按新词单重新生成。\n（已生成的句子配音不受影响：重建后相同句子直接命中缓存，零重复计费）\n\n确定重做？')) {
           throw new Error('已取消');
         }
         genLog('词单已变更，删除今日课程（按新词单重建）…');
-        await api('/lessons/' + existing.lesson_id, { method: 'DELETE' });
-        const r2 = await api('/lessons', { method: 'POST', body: buildBody() });
+        const r2 = await api('/lessons', { method: 'POST', body: buildBody(existing.lesson_id) });
         lessonID = r2.lesson_id;
+        const previous = getActiveTask();
+        if (previous?.lesson_id === existing.lesson_id) clearActiveTask(previous.task_id);
       } else {
-        lessonID = existing.lesson_id; // 词单一致或 draft：复用现有课程
+        lessonID = existing.lesson_id; // 词单一致：复用现有课程
         genLog('词单与今日课程一致，复用现有课程');
       }
     }
 
+    HOME_DIRTY = true;
+    if (!run.current()) return;
     // 按所选模式分流：短语模式走短语包（快速），句子模式走完整包（现有）
     if (GEN_MODE === 'phrases') {
-      const okk = await genPhrasesCore(lessonID, words);
-      if (!okk) return; // Core 已在生成屏显示真实错误与重试按钮，勿覆盖
-      genLog('短语包落库成功');
-      if (CUR_SCREEN === 'gen') {
-        LESSON = await api('/lessons/' + lessonID);
-        VIEW = 'phrases';
-        go('learn'); renderPhrasesView();
-      }
-      return;
+      return genPhrasesCore(lessonID, words);
     }
 
     // 2. LLM 生成材料（校验未通过自动重试一次；后台任务 + 轮询不丢进度）
@@ -1531,17 +1537,12 @@ async function submitWords() {
       const t0 = Date.now();
       $('gen-preview').style.display = 'block';
       taskID = await startGen(lessonID, prompt);
-      saveActiveTask(taskID, lessonID, 'full');
+      if (!run.current()) return;
       genLog('生成任务已启动（服务端后台执行，刷新页面也不会中断）');
       // 轮询循环
       while (true) {
         await new Promise(r => setTimeout(r, 1000));
-        let st;
-        try {
-          st = await pollGen(taskID);
-        } catch (e) {
-          continue; // 网络抖动容忍：继续轮询，服务端任务不受影响
-        }
+        const st = await pollGen(taskID, run.signal);
         llmText = st.text || ''; fullLen = st.chars || 0;
         const sec = Math.floor(st.elapsed_ms / 1000);
         if (fullLen > 0) {
@@ -1561,12 +1562,8 @@ async function submitWords() {
       genLog('材料解析成功（' + (cand.materials || []).length + ' 段）');
 
       // 3. 校验 + surface → word_id 重映射
-      const full = await api('/lessons/' + lessonID);
-      const idBySurface = {};
-      for (const w of full.words) idBySurface[w.surface] = w.id;
-      const occ = {};
-      for (const [k, v] of Object.entries(cand.word_occurrence || {})) occ[idBySurface[k] || k] = v;
-      cand.word_occurrence = occ;
+      const full = await api('/lessons/' + lessonID, { signal: run.signal });
+      normalizeGenerated(cand, full.words);
       const problems = validateLocally(cand, full.words, true);
       if (!problems.length) { out = cand; } else { lastProblems = problems; }
     }
@@ -1579,16 +1576,19 @@ async function submitWords() {
       const up = await api(`/lessons/${lessonID}/materials`, { method: 'POST', body: JSON.stringify(sanitizeOutput(out)) });
       genLog('落库成功 status=' + up.status + (up.warnings?.length ? '（注音警告 ' + up.warnings.length + ' 句）' : ''));
     } catch (e2) {
-      if (!String(e2.message).includes('已生成')) throw e2;
+      if (!materialExists(e2, 'full')) throw e2;
       genLog('对话/短文此前已生成，直接使用');
     }
+    if (!run.current()) return false;
     clearActiveTask(taskID);
 
     if (CUR_SCREEN === 'gen') {
-      LESSON = await api('/lessons/' + lessonID);
-      go('learn'); renderLearn();
+      LESSON = await api('/lessons/' + lessonID, { signal: run.signal });
+      VIEW = 'material'; CUR_MAT = 0;
+      go('learn'); renderLessonView();
     }
   } catch (e) {
+    if (!run.current()) return;
     showErr('gen-err', e.message);
     $('gen-retry').style.display = 'block';
     $('gen-back').style.display = 'block';
@@ -1894,7 +1894,7 @@ function renderLearn() {
     const b = document.createElement('button');
     b.className = i === CUR_MAT ? 'on' : '';
     b.innerHTML = (fav ? '★ ' : '') + esc(m.title || m.scene || ('材料 ' + (i + 1)));
-    b.onclick = () => { VIEW = 'material'; CUR_MAT = i; renderLearn(); };
+    b.onclick = () => { stopPlay(); VIEW = 'material'; CUR_MAT = i; renderLessonView(); };
     const star = document.createElement('span');
     star.className = 'tab-star' + (fav ? ' on' : '');
     star.textContent = fav ? '★' : '☆';
@@ -2062,6 +2062,7 @@ function applyMode() {
 
 function setMode(mode) {
   CUR_MODE = mode;
+  screens.save('learn');
   applyMode();
   $('md-normal').classList.toggle('on', mode === 'normal');
   $('md-blind').classList.toggle('on', mode === 'blind');
@@ -2078,27 +2079,51 @@ function toggleRT() {
 // 命中零网络；未命中拉取后落缓存。重复听/连播/复习再听都不再下载。
 const AUDIO_DB = 'tingshuo-audio', AUDIO_STORE = 'audio';
 const AUDIO_MAX_BYTES = 150 * 1024 * 1024; // 上限 150MB，超出按最久未用淘汰
+const AUDIO_META = 'audioMeta', AUDIO_STATS = 'audioStats';
 let _adb = null;
-let AUDIO_CACHE_BYTES = null;
 function idbOpen() {
-  if (_adb) return Promise.resolve(_adb);
-  return new Promise((res, rej) => {
-    const rq = indexedDB.open(AUDIO_DB, 1);
+  if (_adb) return _adb;
+  _adb = new Promise((resolve, reject) => {
+    const rq = indexedDB.open(AUDIO_DB, 2);
     rq.onupgradeneeded = () => {
       const db = rq.result;
       if (!db.objectStoreNames.contains(AUDIO_STORE)) {
-        db.createObjectStore(AUDIO_STORE, { keyPath: 'id' }).createIndex('lastUsed', 'lastUsed');
+        db.createObjectStore(AUDIO_STORE, { keyPath: 'id' });
       }
+      const meta = db.createObjectStore(AUDIO_META, { keyPath: 'id' });
+      meta.createIndex('lastUsed', 'lastUsed');
+      const stats = db.createObjectStore(AUDIO_STATS);
+      const total = { count: 0, bytes: 0 };
+      // v1 仅升级时逐条提取元数据，不复制或重写 Blob。失败时整个升级自动回滚。
+      const scan = rq.transaction.objectStore(AUDIO_STORE).openCursor();
+      scan.onsuccess = () => {
+        const cur = scan.result;
+        if (!cur) { stats.put(total, 'total'); return; }
+        const { id, blob, size, lastUsed } = cur.value;
+        const bytes = size || blob?.size || 0;
+        meta.put({ id, size: bytes, lastUsed: lastUsed || 0 });
+        total.count++;
+        total.bytes += bytes;
+        cur.continue();
+      };
     };
-    rq.onsuccess = () => { _adb = rq.result; res(_adb); };
-    rq.onerror = () => rej(rq.error);
+    function opened(db) {
+      db.onversionchange = () => { db.close(); _adb = null; };
+      db.onclose = () => { _adb = null; };
+      _adb = Promise.resolve(db);
+      resolve(db);
+    }
+    rq.onsuccess = () => opened(rq.result);
+    // 旧标签页占用 v1 时不能让播放一直等待升级。
+    rq.onblocked = () => reject(new Error('音频缓存升级等待旧页面关闭'));
+    rq.onerror = () => {
+      // 空间不足等原因导致升级回滚时，仍允许读取 v1 离线音频。
+      const legacy = indexedDB.open(AUDIO_DB);
+      legacy.onsuccess = () => opened(legacy.result);
+      legacy.onerror = () => { _adb = null; reject(legacy.error); };
+    };
   });
-}
-function _idbAll() {
-  return idbOpen().then(db => new Promise(res => {
-    const rq = db.transaction(AUDIO_STORE).objectStore(AUDIO_STORE).getAll();
-    rq.onsuccess = () => res(rq.result || []); rq.onerror = () => res([]);
-  }));
+  return _adb;
 }
 async function idbGet(id) {
   try {
@@ -2109,48 +2134,64 @@ async function idbGet(id) {
     });
   } catch { return null; }
 }
-async function idbDel(id) {
+// 同一事务内替换、删除和淘汰，多个标签页并发写入也按实际旧值计算。
+async function idbChange(id, blob) {
   try {
     const db = await idbOpen();
-    await new Promise(res => {
-      const tx = db.transaction(AUDIO_STORE, 'readwrite');
-      tx.objectStore(AUDIO_STORE).delete(id);
-      tx.oncomplete = res; tx.onerror = res; tx.onabort = res;
+    await new Promise(resolve => {
+      if (db.version < 2) {
+        if (blob) { resolve(); return; }
+        const tx = db.transaction(AUDIO_STORE, 'readwrite');
+        tx.oncomplete = tx.onabort = resolve;
+        tx.objectStore(AUDIO_STORE).delete(id);
+        return;
+      }
+      const tx = db.transaction([AUDIO_STORE, AUDIO_META, AUDIO_STATS], 'readwrite');
+      tx.oncomplete = tx.onabort = resolve;
+      const audio = tx.objectStore(AUDIO_STORE), meta = tx.objectStore(AUDIO_META);
+      const stats = tx.objectStore(AUDIO_STATS);
+      const prev = meta.get(id);
+      const read = stats.get('total');
+      read.onsuccess = () => {
+        const total = read.result;
+        if (prev.result) { total.count--; total.bytes -= prev.result.size; }
+        if (blob) {
+          const info = { id, size: blob.size, lastUsed: Date.now() };
+          audio.put({ ...info, blob });
+          meta.put(info);
+          total.count++;
+          total.bytes += blob.size;
+        } else {
+          audio.delete(id);
+          meta.delete(id);
+        }
+        if (total.bytes <= AUDIO_MAX_BYTES) { stats.put(total, 'total'); return; }
+        const scan = meta.index('lastUsed').openCursor();
+        scan.onsuccess = () => {
+          const cur = scan.result;
+          if (!cur || total.bytes <= AUDIO_MAX_BYTES) { stats.put(total, 'total'); return; }
+          audio.delete(cur.primaryKey);
+          cur.delete();
+          total.count--;
+          total.bytes -= cur.value.size;
+          cur.continue();
+        };
+      };
     });
-    AUDIO_CACHE_BYTES = null;
   } catch {}
 }
-// 报障诊断钩子：控制台执行 __tsDbg().then(console.log) 打印本地音频缓存各键尺寸
+function idbDel(id) { return idbChange(id, null); }
+function idbPut(id, blob) { return idbChange(id, blob); }
+
+// 报障诊断仅枚举元数据。
 window.__tsDbg = async () => {
-  const all = await _idbAll();
-  return all.map(x => ({ k: String(x.id).slice(0, 30), size: x.size || (x.blob && x.blob.size) || 0 }));
+  const db = await idbOpen();
+  return new Promise(resolve => {
+    const rq = db.transaction(AUDIO_META).objectStore(AUDIO_META).getAll();
+    rq.onsuccess = () => resolve(rq.result.map(x => ({ k: String(x.id).slice(0, 30), size: x.size })));
+    rq.onerror = () => resolve([]);
+  });
 };
-async function idbPut(id, blob) {
-  try {
-    const prev = await idbGet(id);
-    const db = await idbOpen();
-    await new Promise(res => {
-      const tx = db.transaction(AUDIO_STORE, 'readwrite');
-      tx.objectStore(AUDIO_STORE).put({ id, blob, size: blob.size, lastUsed: Date.now() });
-      tx.oncomplete = res; tx.onerror = res; tx.onabort = res;
-    });
-    // 总量未知时只扫描一次；后续按新增/替换量维护，超上限才全量淘汰。
-    if (AUDIO_CACHE_BYTES == null) {
-      const all = await _idbAll();
-      AUDIO_CACHE_BYTES = all.reduce((s, x) => s + (x.size || 0), 0);
-    } else {
-      AUDIO_CACHE_BYTES += blob.size - (prev && prev.size ? prev.size : 0);
-    }
-    if (AUDIO_CACHE_BYTES <= AUDIO_MAX_BYTES) return;
-    const all = await _idbAll();
-    all.sort((a, b) => (a.lastUsed || 0) - (b.lastUsed || 0));
-    let total = all.reduce((s, x) => s + (x.size || 0), 0);
-    const tx = db.transaction(AUDIO_STORE, 'readwrite');
-    const st = tx.objectStore(AUDIO_STORE);
-    for (const x of all) { if (total <= AUDIO_MAX_BYTES) break; st.delete(x.id); total -= (x.size || 0); }
-    AUDIO_CACHE_BYTES = Math.max(0, total);
-  } catch {}
-}
 // 命中只更新 lastUsed，不重写音频 Blob，也不做全量扫描；批量合并短时间内的触达。
 let _idbTouchTimer = 0;
 const _idbTouchIds = new Set();
@@ -2164,8 +2205,8 @@ function idbTouch(id) {
     if (!ids.length) return;
     try {
       const db = await idbOpen();
-      const tx = db.transaction(AUDIO_STORE, 'readwrite');
-      const st = tx.objectStore(AUDIO_STORE);
+      const tx = db.transaction(AUDIO_META, 'readwrite');
+      const st = tx.objectStore(AUDIO_META);
       for (const key of ids) {
         const rq = st.get(key);
         rq.onsuccess = () => {
@@ -2182,24 +2223,31 @@ async function idbClear() {
   try {
     const db = await idbOpen();
     await new Promise(res => {
-      const tx = db.transaction(AUDIO_STORE, 'readwrite');
-      tx.objectStore(AUDIO_STORE).clear(); tx.oncomplete = res; tx.onerror = res;
+      const tx = db.transaction(db.version < 2 ? AUDIO_STORE : [AUDIO_STORE, AUDIO_META, AUDIO_STATS], 'readwrite');
+      tx.oncomplete = tx.onabort = res;
+      tx.objectStore(AUDIO_STORE).clear();
+      if (db.version >= 2) {
+        tx.objectStore(AUDIO_META).clear();
+        tx.objectStore(AUDIO_STATS).put({ count: 0, bytes: 0 }, 'total');
+      }
     });
-    AUDIO_CACHE_BYTES = 0;
   } catch {}
 }
 async function idbStats() {
   try {
-    const all = await _idbAll();
-    AUDIO_CACHE_BYTES = all.reduce((s, x) => s + (x.size || 0), 0);
-    return { count: all.length, bytes: AUDIO_CACHE_BYTES };
+    const db = await idbOpen();
+    return await new Promise((resolve, reject) => {
+      const rq = db.transaction(AUDIO_STATS).objectStore(AUDIO_STATS).get('total');
+      rq.onsuccess = () => resolve(rq.result);
+      rq.onerror = () => reject(rq.error);
+    });
   } catch { return { count: 0, bytes: 0 }; }
 }
 // 缓存优先取句子音频 blob URL
-async function audioBlobURL(audioId) {
+async function audioBlobURL(audioId, signal) {
   const hit = await idbGet(audioId);
   if (hit && hit.blob && hit.blob.size >= 1024) { idbTouch(audioId); return URL.createObjectURL(hit.blob); }
-  const r = await fetchAuth('/api/v1/audio/' + audioId + '/file');
+  const r = await fetchAuth('/api/v1/audio/' + audioId + '/file', { signal });
   if (!r.ok) throw new Error('音频获取失败 HTTP ' + r.status);
   const blob = await r.blob();
   idbPut(audioId, blob);
@@ -2209,24 +2257,24 @@ async function audioBlobURL(audioId) {
 // 清掉历史坏词音（2026-11-23 部屋 报障：服务端已是 へや，浏览器仍播旧音频）。
 function wordAudioKey(wordId, reading) { return 'w4:' + wordId + ':' + String(reading || '').trim(); }
 // 缓存优先取单词发音 blob URL
-async function wordAudioBlobURL(wordId, reading, cacheOnly) {
+async function wordAudioBlobURL(wordId, reading, cacheOnly, signal) {
   const key = wordAudioKey(wordId, reading);
   const hit = await idbGet(key);
   if (hit && hit.blob && hit.blob.size >= 1024) {
     idbTouch(key);
     return cacheOnly ? null : URL.createObjectURL(hit.blob);
   }
-  const r = await fetchAuth('/api/v1/word-study/' + wordId + '/audio');
+  const r = await fetchAuth('/api/v1/word-study/' + wordId + '/audio', { signal });
   if (!r.ok) throw new Error(await audioErrMsg(r));
   const blob = await r.blob();
   idbPut(key, blob);
   return cacheOnly ? null : URL.createObjectURL(blob);
 }
 
-async function audioURL(s) {
+async function audioURL(s, signal) {
   const a = (s.audios || [])[0];
   if (!a) return null;
-  return audioBlobURL(a.id);
+  return audioBlobURL(a.id, signal);
 }
 
 // 首页缓存卡片：显示占用 + 清理入口（FR-10.5 缓存管理）
@@ -2249,49 +2297,42 @@ async function clearAudioCache() {
 
 // playOne 播放单句并返回 Promise（连播顺序 await 用）。
 // 未配音的句子点击时自动现场配音（单句 TTS 约 1—2 秒，即点即听）。
-function playOne(s, idx, div) {
-  return new Promise(async resolve => {
-    const btn = div ? div.querySelector('.play') : null;
-    try {
-      stopPlay();
-      document.querySelectorAll('.sent').forEach(x => x.classList.remove('now'));
-      if (div) div.classList.add('now');
-      if (!(s.audios || []).length) {
+async function playOne(s, idx, div, signal = audioCoordinator.begin()) {
+  const btn = div?.querySelector('.play');
+  document.querySelectorAll('.sent.now').forEach(x => x.classList.remove('now'));
+  if (div) { div._play = signal; div.classList.add('now'); }
+  try {
+    await audioCoordinator.play(signal, async () => {
+      if (!s.audios?.length) {
         if (btn) { btn.textContent = '⏳'; btn.classList.add('busy'); }
-        await ensureAudio([s]);
-        if (!(s.audios || []).length) { // 配音失败
-          if (btn) { btn.textContent = '…'; btn.classList.remove('busy'); }
-          if (div) div.classList.remove('now');
-          return resolve();
-        }
-        // 局部更新按钮三态（不重建列表——译文/盲听/高亮等状态保持，修复重置 bug）
+        await ensureAudio([s], null, signal);
+        if (signal.aborted || !s.audios?.length) return;
         if (btn) { btn.textContent = '▶'; btn.classList.add('has'); btn.classList.remove('busy'); }
         updateLearnHint();
       }
-      const url = s._url || await audioURL(s);
-      if (!url) { if (div) div.classList.remove('now'); return resolve(); }
-      s._url = url; // 预签名 URL（10 分钟内有效，页面级缓存复用）
-      playing = new Audio(url);
-      const fin = () => { if (div) div.classList.remove('now'); playing = null; resolve(); };
-      playing.onended = fin;
-      playing.onerror = fin;
-      await playing.play();
-    } catch (e) {
-      window._lastPlayErr = (e && e.name ? e.name + ': ' : '') + (e && e.message ? e.message : String(e));
-      if (window._lastPlayErr.indexOf('NotAllowedError') >= 0) {
-        // 非阻塞提示（alert 会挂起自动化测试/打断体验）：再点一次即可播放
-        $('learn-hint').textContent = '⚠ 浏览器拦截了自动播放——请再点击一次句子即可播放';
-      }
-      if (div) div.classList.remove('now');
-      playing = null; resolve();
+      return audioURL(s, signal);
+    });
+  } catch (e) {
+    window._lastPlayErr = e.name + ': ' + e.message;
+    if (e.name === 'NotAllowedError') {
+      $('learn-hint').textContent = '⚠ 浏览器拦截了自动播放——请再点击一次句子即可播放';
     }
-  });
+  } finally {
+    if (div?._play === signal) {
+      div.classList.remove('now');
+      if (btn?.classList.contains('busy')) { btn.textContent = '…'; btn.classList.remove('busy'); }
+    }
+  }
 }
-function stopPlay() { if (playing) { playing.pause(); playing = null; } }
+function stopPlay() {
+  audioCoordinator.stop();
+  requests.cancel('rec-play');
+}
 
 async function playSentence(s, idx, div) { await playOne(s, idx, div); }
 
 async function playAll() {
+  const signal = audioCoordinator.begin();
   const btn = document.querySelector('#sc-learn .row2 .btn.ghost');
   let sents;
   if (VIEW === 'fav') {
@@ -2302,21 +2343,20 @@ async function playAll() {
   } else if (VIEW === 'phrases') {
     sents = (phrasesMaterial() || {}).sentences || [];
   } else {
-    sents = (LESSON.materials[CUR_MAT] || {}).sentences || [];
+    sents = (LESSON.materials.filter(m => m.type !== 'phrases')[CUR_MAT] || {}).sentences || [];
   }
   const need = sents.filter(s => !(s.audios || []).length).length;
   // 连播前自动补齐配音（不再无声跳过）
   if (need > 0) {
     const old = btn.textContent;
     btn.disabled = true;
-    await ensureAudio(sents, (d, n) => (btn.textContent = `配音中 ${d}/${n}…`));
+    await ensureAudio(sents, (d, n) => (btn.textContent = `配音中 ${d}/${n}…`), signal);
     btn.disabled = false; btn.textContent = old;
-    if (VIEW !== 'fav') refreshSentenceButtons();
+    if (!signal.aborted && VIEW !== 'fav') refreshSentenceButtons();
   }
-  if (playing) stopPlay();
-  for (let i = 0; i < sents.length; i++) {
+  for (let i = 0; !signal.aborted && i < sents.length; i++) {
     const div = document.querySelector(`.sent[data-idx="${i}"]`);
-    await playOne(sents[i], i, div);
+    await playOne(sents[i], i, div, signal);
   }
 }
 
@@ -2324,21 +2364,23 @@ async function playAll() {
 // ensureAudio 为传入句子中未配音者生成音频。
 // 2026-10-27 架构决策（用户）：配音由服务端一步完成（synthesize），
 // 前端仅缓存 audio_id 并经 302 播放；原 check→TTS→presign→PUT→register 链路废弃。
-async function ensureAudio(sents, onProgress) {
+async function ensureAudio(sents, onProgress, signal) {
   const voice = $('sel-voice').value;
   let done = 0, ok = 0, fail = 0;
   const total = sents.length;
   for (const s of sents) {
+    if (signal?.aborted) break;
     if ((s.audios || []).length) { done++; ok++; continue; }
     try {
       const r = await api('/audio/synthesize', {
+        signal,
         method: 'POST',
         body: JSON.stringify({ sentence_id: s.id, voice, rate: 1.0 }),
       });
       s.audios = [{ id: r.audio_id }];
-      s._url = null; // 新资产，预签名缓存失效
       ok++;
     } catch (e) {
+      if (signal?.aborted) break;
       fail++;
       console.error(e);
       if (fail === 1) alert('有句子配音失败：' + e.message + '\n（后续失败仅在控制台记录，可重新点击重试）');
@@ -2363,34 +2405,44 @@ let RV_ITEMS = [];   // 到期复习项
 let RV_IDX = 0;      // 当前索引
 let RV_PASS = 0;     // 本轮认识计数
 let RV_FAIL = 0;     // 本轮不认识计数
-let RV_AUDIO = null;  // 当前播放的 Audio
 let RV_GRADING = false; // 判分请求进行中，防重复提交跳题
 
+let reviewCountSeq = 0;
 async function loadReviewCount() {
   const card = $('review-card');
+  const request = ++reviewCountSeq;
   try {
-    const r = await api('/reviews/due');
-    const n = r.count || 0;
+    const n = await homeCount('/reviews/count', '/reviews/due');
+    if (request !== reviewCountSeq) return;
     if (n > 0) {
       card.style.display = 'block';
       $('review-desc').textContent = `有 ${n} 个句子需要复习`;
-      RV_ITEMS = r.items || [];
     } else {
       card.style.display = 'none';
     }
   } catch {
+    if (request !== reviewCountSeq) return;
     card.style.display = 'none';
   }
 }
 
-function goReview() {
-  if (!RV_ITEMS.length) return;
+async function goReview() {
+  if (RV_GRADING) return;
+  ++reviewCountSeq;
+  const opening = requests.begin('open');
+  try {
+    const r = await api('/reviews/due', opening);
+    if (!opening.current()) return;
+    RV_ITEMS = r.items || [];
+    if (!RV_ITEMS.length) { $('review-card').style.display = 'none'; return; }
+  } catch (e) { if (opening.current()) alert(e.message); return; }
   RV_IDX = 0; RV_PASS = 0; RV_FAIL = 0;
   go('review');
   renderReviewItem();
 }
 
 function renderReviewItem() {
+  stopPlay();
   const box = $('review-content');
   if (RV_IDX >= RV_ITEMS.length) { renderReviewDone(); return; }
   const it = RV_ITEMS[RV_IDX];
@@ -2430,22 +2482,18 @@ async function reviewPlayAudio() {
   const it = RV_ITEMS[RV_IDX];
   if (!it || !it.audio_id) return;
   const btn = $('rv-play-btn');
+  const signal = audioCoordinator.begin();
   try {
-    if (RV_AUDIO) { RV_AUDIO.pause(); RV_AUDIO = null; }
-    const url = await audioBlobURL(it.audio_id);
-    RV_AUDIO = new Audio(url);
-    if (btn) { btn.classList.add('playing'); btn.textContent = '⏳'; }
-    RV_AUDIO.onended = () => {
-      if (btn) { btn.classList.remove('playing'); btn.textContent = '▶'; }
-      $('rv-reveal-row').style.display = 'flex';
-    };
-    RV_AUDIO.onerror = () => {
-      if (btn) { btn.classList.remove('playing'); btn.textContent = '▶'; }
-    };
-    await RV_AUDIO.play();
+    const ended = await audioCoordinator.play(signal, () => audioBlobURL(it.audio_id, signal), {
+      ready() {
+        if (btn) { btn.classList.add('playing'); btn.textContent = '⏳'; }
+      },
+    });
+    if (ended) $('rv-reveal-row').style.display = 'flex';
   } catch (e) {
+    if (!signal.aborted && RV_ITEMS[RV_IDX] === it) $('rv-reveal-row').style.display = 'flex';
+  } finally {
     if (btn) { btn.classList.remove('playing'); btn.textContent = '▶'; }
-    $('rv-reveal-row').style.display = 'flex';
   }
 }
 
@@ -2460,10 +2508,8 @@ async function reviewResult(result) {
   RV_GRADING = true;
   const it = RV_ITEMS[RV_IDX];
   try {
-    await api('/reviews/' + it.id + '/result', {
-      method: 'POST',
-      body: JSON.stringify({ result }),
-    });
+    await postResult(it, '/reviews/' + it.id + '/result', { result });
+    if (it !== RV_ITEMS[RV_IDX] || CUR_SCREEN !== 'review') return;
     if (result === 'pass') RV_PASS++; else RV_FAIL++;
     RV_IDX++;
     renderReviewItem();
@@ -2479,6 +2525,7 @@ async function reviewMaster() {
   if (!confirm('确定将此句标记为已掌握？它不会再出现在复习列表中。')) return;
   try {
     await api('/reviews/' + it.id + '/master', { method: 'POST' });
+    if (it !== RV_ITEMS[RV_IDX] || CUR_SCREEN !== 'review') return;
     RV_ITEMS.splice(RV_IDX, 1);
     if (RV_IDX >= RV_ITEMS.length && RV_ITEMS.length === 0) {
       renderReviewDone();
@@ -2507,31 +2554,39 @@ function renderReviewDone() {
 // ============ 生词库 ============
 // 跨课程累积的全部生词（word 表按用户持久）；点词复用用法索引，创建页可从这里选词。
 let LIB_WORDS = [];
+let LIB_STALE = true;
 let LIB_Q = '';
 let PICKED = new Set();
 let PICK_Q = '';
 
-async function loadLibWords() {
-  const r = await api('/words/library');
+async function loadLibWords(request) {
+  const r = await api('/words/library', request);
+  if (!request.current()) return;
   LIB_WORDS = r.items || [];
-  return LIB_WORDS;
+  LIB_STALE = false;
 }
 
+let libCountSeq = 0;
 // loadLibCount 首页卡片：生词库数量
 async function loadLibCount() {
+  const request = ++libCountSeq;
+  LIB_STALE = true;
   try {
-    await loadLibWords();
+    const n = await homeCount('/words/library/stats', '/words/library');
+    if (request !== libCountSeq) return;
     const d = $('lib-desc');
-    if (!LIB_WORDS.length) d.textContent = '还没有生词。提交词单创建课程后，词语会自动累积到这里。';
-    else d.textContent = `共 ${LIB_WORDS.length} 词 · 点词可看它的短语与句子，也可选词造新句。`;
+    if (!n) d.textContent = '还没有生词。提交词单创建课程后，词语会自动累积到这里。';
+    else d.textContent = `共 ${n} 词 · 点词可看它的短语与句子，也可选词造新句。`;
   } catch {}
 }
 
 async function goLibrary() {
   stopPlay();
+  const opening = requests.begin('open');
   try {
-    if (!LIB_WORDS.length) await loadLibWords();
-  } catch (e) { alert(e.message); return; }
+    if (LIB_STALE) await loadLibWords(opening);
+    if (!opening.current()) return;
+  } catch (e) { if (opening.current()) alert(e.message); return; }
   LIB_Q = ''; $('lib-search').value = '';
   renderLibrary();
   go('library');
@@ -2586,9 +2641,11 @@ function renderLibrary() {
 
 // openWordPicker 创建页「从生词库选词」：底部弹出选词层，确认后追加到词单输入框
 async function openWordPicker() {
+  const opening = requests.begin('open');
   try {
-    if (!LIB_WORDS.length) await loadLibWords();
-  } catch (e) { alert(e.message); return; }
+    if (LIB_STALE) await loadLibWords(opening);
+    if (!opening.current()) return;
+  } catch (e) { if (opening.current()) alert(e.message); return; }
   if (!LIB_WORDS.length) {
     alert('生词库是空的。先手动提交一次词单，之后的词都会自动累积进来。');
     return;
@@ -2681,11 +2738,11 @@ let WS_DONE = new Set(); // 本会话已计分的词 id：切模式不重复答
 let WS_WRONG = new Map(); // 本轮答错的词 id→词条：结束页「再测错词」用
 let WS_PRACTICE = false;  // 当前这一轮是错题重测：只练不落库
 
-async function wsLoadItems() {
+async function wsLoadItems(request) {
   const path = WS_SRC.kind === 'dir'
     ? '/word-study/dir/' + WS_SRC.id + '/quiz?mode=' + WS_QUIZ_MODE
     : '/word-study/' + WS_SRC.kind + '?mode=' + WS_QUIZ_MODE;
-  const r = await api(path);
+  const r = await api(path, request);
   return r.words || [];
 }
 
@@ -2698,9 +2755,10 @@ async function wsRestart(keepProgress) {
     WS_WRONG = new Map();
     WS_PRACTICE = false;
   }
+  const request = requests.begin('open');
   try {
-    WS_ITEMS = await wsLoadItems();
-  } catch (e) { alert(e.message); return; }
+    WS_ITEMS = await wsLoadItems(request);
+  } catch (e) { if (request.current()) alert(e.message); return; }
   if (!WS_ITEMS.length) {
     alert(WS_SRC.kind === 'new' ? '没有待学的新词了。'
       : WS_SRC.kind === 'due' ? '今日没有到期的复习词。' : '这个目录没有可测的词。');
@@ -2744,57 +2802,61 @@ async function goWordStudy(mode) {
 }
 
 function wsStopAudio() {
+  stopPlay();
   if (WS_AUDIO) { WS_AUDIO.pause(); WS_AUDIO = null; }
   clipStopAll();
 }
 
-// wsSpeakWord 单词发音：后端 /word-study/{id}/audio（首次合成落库，之后直接用缓存）
-function wsSpeakWord(wordId, btn, retry, reading) {
-  return new Promise(async resolve => {
-    try {
-      markBtnBusy(btn);
-      const url = await wordAudioBlobURL(wordId, reading);
-      wsStopAudio();
-      WS_AUDIO = new Audio(url);
-      const a = WS_AUDIO;
-      WS_AUDIO.onended = () => { restoreBtnIcon(btn); resolve(); };
-      WS_AUDIO.onerror = () => { restoreBtnIcon(btn); toast('播放失败：音频解码错误'); resolve(); };
-      await playUnlock(a);
-      // 播了但不走字 = 本地缓存坏流：丢缓存重取一次（2026-11-06 用户设备曾缓存静音块）
-      setTimeout(() => {
-        if (!retry && WS_AUDIO === a && !a.paused && a.currentTime < 0.05) {
-          wsStopAudio(); idbDel(wordAudioKey(wordId, reading)); wsSpeakWord(wordId, btn, true, reading);
-        }
-      }, 800);
-      setTimeout(() => wsAudioDbg(a, '词'), 900);
-    } catch (e) {
-      restoreBtnIcon(btn);
-      toast('词音失败：' + e.message);
-      resolve();
+async function playWordAudio(btn, load, { prefix, cacheKey, retry, tag, alt } = {}) {
+  wsStopAudio();
+  const signal = audioCoordinator.begin();
+  markBtnBusy(btn);
+  if (btn) btn._play = signal;
+  try {
+    await audioCoordinator.play(signal, load, {
+      start: playUnlock, alt,
+      ready(a) {
+        WS_AUDIO = a;
+        if (retry) setTimeout(() => {
+          if (!signal.aborted && WS_AUDIO === a && !a.paused && a.currentTime < 0.05) {
+            wsStopAudio();
+            idbDel(cacheKey);
+            retry();
+          }
+        }, 800);
+        if (tag) setTimeout(() => { if (!signal.aborted) wsAudioDbg(a, tag); }, 900);
+      },
+    });
+  } catch (e) {
+    if (!signal.aborted && prefix) {
+      if (alt) toast('原声播放失败');
+      else toast((e.message === '音频解码错误' ? '播放失败：' : prefix) + e.message);
     }
+  } finally {
+    if (!signal.aborted) WS_AUDIO = null;
+    if (btn?._play === signal) restoreBtnIcon(btn);
+  }
+}
+
+function wsSpeakWord(wordId, btn, retry, reading) {
+  return playWordAudio(btn, signal => wordAudioBlobURL(wordId, reading, false, signal), {
+    prefix: '词音失败：', tag: '词', cacheKey: wordAudioKey(wordId, reading),
+    retry: !retry && (() => wsSpeakWord(wordId, btn, true, reading)),
   });
 }
 
-// wsPlaySentence 例句点播：有音频直接播，没有先 synthesize 再播
-async function wsPlaySentence(it, btn) {
-  try {
-    markBtnBusy(btn);
+function wsPlaySentence(it, btn) {
+  return playWordAudio(btn, async signal => {
     let audioId = it.audio_id;
     if (!audioId) {
       const r = await api('/audio/synthesize', {
-        method: 'POST',
+        signal, method: 'POST',
         body: JSON.stringify({ sentence_id: it.sentence_id, voice: WS_VOICE, rate: 1.0 }),
       });
       audioId = r.audio_id;
     }
-    const url = await audioBlobURL(audioId);
-    wsStopAudio();
-    WS_AUDIO = new Audio(url);
-    WS_AUDIO.onended = WS_AUDIO.onerror = () => { restoreBtnIcon(btn); };
-    await WS_AUDIO.play();
-  } catch (e) {
-    restoreBtnIcon(btn);
-  }
+    return audioBlobURL(audioId, signal);
+  });
 }
 
 // wsTokensHTML 挖空句逐 token 渲染：空白 token 不带振假名（注音即答案）；
@@ -2825,42 +2887,9 @@ async function wsPlayQuizSent(btn) {
   const w = WS_ITEMS[WS_IDX];
   const q = w && w.quiz;
   if (!q || !q.audio) return;
-  try {
-    markBtnBusy(btn);
-    if (q.audio.kind === 'say') {
-      await sayAudio(q.audio.text, btn, false, q.audio.ruby);
-      restoreBtnIcon(btn);
-      return;
-    }
-    if (q.audio.kind === 'url') {
-      wsStopAudio();
-      const a = new Audio(q.audio.url);
-      WS_AUDIO = a;
-      let altTried = false;
-      a.onended = () => restoreBtnIcon(btn);
-      a.onerror = () => {
-        if (!altTried && q.audio.alt) {
-          altTried = true;
-          a.src = q.audio.alt;
-          a.play().catch(() => { restoreBtnIcon(btn); toast('原声播放失败'); });
-          return;
-        }
-        restoreBtnIcon(btn);
-        toast('原声播放失败');
-      };
-      await playUnlock(a);
-      return;
-    }
-    wsStopAudio();
-    const url = await audioBlobURL(q.audio.id);
-    WS_AUDIO = new Audio(url);
-    WS_AUDIO.onended = WS_AUDIO.onerror = () => { restoreBtnIcon(btn); };
-    await playUnlock(WS_AUDIO);
-  } catch (e) {
-    //  静默吞错会让用户点耳机没声音也没提示，无法报障定位（2026-11-06）
-    restoreBtnIcon(btn);
-    toast('句子播放失败：' + e.message);
-  }
+  if (q.audio.kind === 'say') return sayAudio(q.audio.text, btn, false, q.audio.ruby);
+  return playWordAudio(btn, signal => q.audio.kind === 'url' ? q.audio.url : audioBlobURL(q.audio.id, signal),
+    { prefix: '句子播放失败：', alt: q.audio.alt });
 }
 
 function wsPrefetchWord(wordId, reading) { wordAudioBlobURL(wordId, reading, true).catch(() => {}); }
@@ -2875,7 +2904,7 @@ async function wsPrefetchSent() {
       // 与 🎧 的 sayAudio 同键同注音预热，预热命中才有意义
       URL.revokeObjectURL(await sayBlobURL(q.audio.text, undefined, q.audio.ruby));
     } else if (q.audio.kind === 'asset') {
-      await audioBlobURL(q.audio.id);
+      audioCoordinator.release(await audioBlobURL(q.audio.id));
     }
   } catch (e) { /* 预热失败不碍事，点 🎧 时再取并会报错 */ }
 }
@@ -2983,6 +3012,7 @@ function wsQuizSentence(w) {
 }
 
 function renderWordStudyItem() {
+  WS_GRADING = false;
   wsStopAudio();
   const box = $('wordstudy-content');
   if (WS_IDX >= WS_ITEMS.length) { renderWordStudyDone(); return; }
@@ -3045,6 +3075,7 @@ async function wsFlip() {
     box.innerHTML = '<p class="hint">例句加载失败：' + esc(e.message) + '</p>';
   }
   // 生词本绑定例句（梁爽讲义等导入源）
+  if (w !== WS_ITEMS[WS_IDX]) return;
   const nb = $('ws-nb');
   try {
     const r = await api('/word-study/' + w.id + '/sentences');
@@ -3069,14 +3100,12 @@ async function wsFlip() {
 async function wsGrade(result) {
   const w = WS_ITEMS[WS_IDX];
   if (!WS_PRACTICE) {
-    await api('/word-study/' + w.id + '/result', {
-      method: 'POST',
-      body: JSON.stringify({
-        result, hint_used: WS_HINT_USED,
-        sent_key: (w.quiz && w.quiz.sent_key) || '',
-      }),
+    await postResult(w, '/word-study/' + w.id + '/result', {
+      result, hint_used: WS_HINT_USED,
+      sent_key: (w.quiz && w.quiz.sent_key) || '',
     });
   }
+  if (w !== WS_ITEMS[WS_IDX]) return;
   WS_DONE.add(w.id);
   if (result === 'pass') {
     WS_PASS++;
@@ -3212,6 +3241,7 @@ function oralMicSet(mode) {
 
 function oralStart() {
   const st = $('oral-state');
+  const config = ORAL.cfg;
   if (!ORAL.cfg || !st) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
     st.textContent = '当前浏览器不支持录音，请用 Chrome / Edge 打开。';
@@ -3222,7 +3252,7 @@ function oralStart() {
   st.textContent = '正在打开麦克风…';
   navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
     .then(stream => {
-      if (!ORAL.cfg) { stream.getTracks().forEach(t => t.stop()); return; }
+      if (ORAL.cfg !== config) { stream.getTracks().forEach(t => t.stop()); return; }
       ORAL.stream = stream;
       const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
       const mime = types.find(m => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
@@ -3230,7 +3260,7 @@ function oralStart() {
       ORAL.rec = rec;
       ORAL.chunks = [];
       rec.ondataavailable = e => { if (e.data && e.data.size) ORAL.chunks.push(e.data); };
-      rec.onstop = oralFinish;
+      rec.onstop = () => { if (ORAL.rec === rec) oralFinish(); };
       rec.start(250);
       ORAL.t0 = Date.now();
       oralMicSet('rec');
@@ -3285,6 +3315,7 @@ async function oralFinish() {
       body: wav,
     });
     const b = await r.json().catch(() => ({}));
+    if (!st.isConnected) return;
     if (!r.ok) throw new Error((b && b.error && b.error.message) || ('HTTP ' + r.status));
     const text = String(b.text || '').trim();
     if (!text) {
@@ -3460,6 +3491,7 @@ async function wsPick(i) {
     alert(e.message);
     return;
   }
+  if (w !== WS_ITEMS[WS_IDX]) return;
   wsShowReview(w, ok, i);
   WS_GRADING = false;
 }
@@ -3477,6 +3509,7 @@ async function wsTypeConfirm() {
   const ok = acc.some(x => wsNorm(v) === wsNorm(x));
   inp.disabled = true;
   try { await wsGrade(ok ? 'pass' : 'fail'); } catch (e) { inp.disabled = false; WS_GRADING = false; alert(e.message); return; }
+  if (w !== WS_ITEMS[WS_IDX]) return;
   wsShowReview(w, ok, v);
   WS_GRADING = false;
 }
@@ -3484,7 +3517,9 @@ async function wsTypeConfirm() {
 async function wsResult(result) {
   if (WS_GRADING) return;
   WS_GRADING = true;
+  const w = WS_ITEMS[WS_IDX];
   try { await wsGrade(result); } catch (e) { WS_GRADING = false; alert(e.message); return; }
+  if (w !== WS_ITEMS[WS_IDX]) return;
   WS_IDX++;
   renderWordStudyItem();
   WS_GRADING = false;
@@ -3660,92 +3695,6 @@ function listState(box, message, label, action) {
   box.appendChild(card);
 }
 
-// game.js 后加载，入口、换关和结算均调用这两个全局加载函数。
-// 只接管请求和状态，保留原有的目录筛选、关卡渲染和局内逻辑。
-document.addEventListener('DOMContentLoaded', () => {
-  if (typeof gameLoadStage !== 'function') return;
-  const state = $('game-state');
-  const mask = $('game-dir-mask');
-  const search = $('game-dir-q');
-  let stageRequest = 0, dirRequest = 0;
-  function resetStage(title) {
-    GAME.stage = null;
-    $('game-stat').textContent = '—';
-    $('game-stage-name').textContent = title;
-    $('game-stage-meta').textContent = '点击选择目录';
-    $('game-today').textContent = '';
-    $('game-cards').replaceChildren();
-    $('game-weak-card').hidden = $('game-week-card').hidden = true;
-  }
-  gameOpenDirs = async function (auto) {
-    const request = ++dirRequest;
-    const box = auto ? state : $('game-dir-list');
-    if (auto) resetStage('选择生词目录');
-    else {
-      if (!GAME.dir) listState(state, '请选择训练目录', '选择目录', () => gameOpenDirs(false));
-      mask.style.display = 'flex';
-      search.value = '';
-      search.disabled = true;
-    }
-    listState(box, '正在加载训练目录…');
-    let result;
-    try { result = await api('/game/dirs'); }
-    catch {
-      if (request !== dirRequest) return;
-      if (!auto && GAME.dirs?.length) {
-        search.disabled = false;
-        gameRenderDirs('');
-        toast('目录刷新失败，仍显示上次结果');
-        return;
-      }
-      listState(box, '训练目录加载失败', '重试', () => auto ? gameGo() : gameOpenDirs(false));
-      return;
-    }
-    if (request !== dirRequest) return;
-    GAME.dirs = result.items || [];
-    if (!GAME.dirs.length) {
-      listState(box, '还没有可选的关卡，请先在生词本中准备有词的目录。', '去生词本', () => {
-        mask.style.display = 'none';
-        goNotebook();
-      });
-      return;
-    }
-    if (auto) {
-      // gameGo 选好默认目录后会加载一次关卡。
-      GAME.dir = (GAME.dirs.find(d => d.word_count >= 10) || GAME.dirs[0]).dir_id;
-    } else {
-      search.disabled = false;
-      gameRenderDirs('');
-    }
-  };
-  gameLoadStage = async function () {
-    const request = ++stageRequest;
-    const dir = GAME.dir;
-    if (GAME.stage?.dir_id !== dir) resetStage('训练关卡');
-    listState(state, '正在加载训练关卡…');
-    let stage;
-    try { stage = await api('/game/stage?dir_id=' + encodeURIComponent(dir)); }
-    catch {
-      if (request === stageRequest) listState(state, '训练关卡加载失败，可重试或点上方「换关」。', '重试', gameLoadStage);
-      return;
-    }
-    if (request !== stageRequest || dir !== GAME.dir) return;
-    GAME.stage = stage;
-    localStorage.setItem('ts_game_dir', dir);
-    listState(state);
-    gameRenderStage();
-    if (!stage.word_count) {
-      // 关联课次即使没有生词，也可能有语法拼句或课文背诵。
-      if (!stage.recitation && !stage.bonus && !(stage.book && stage.lesson_no)) {
-        $('game-cards').replaceChildren();
-        $('game-today').textContent = '';
-      }
-      listState(state, '本关暂无生词，换个目录练习听辨和拼写。', '选择目录', () => gameOpenDirs(false));
-    }
-  };
-});
-
-let NB_REQUEST = 0;
 function nbState(message, label, action) {
   $('nb-hint').textContent = '';
   const count = $('nb-strip-text').querySelector('.nb-strip-ct');
@@ -3763,9 +3712,10 @@ function nbChooseDir() {
   if (CUR_SCREEN === 'notebook') openNbPicker(mode);
 }
 
-async function goNotebook() {
+async function goNotebook(view) {
+  const restoring = view && !(view instanceof Event);
+  nbPlayStop();
   stopPlay();
-  const request = ++NB_REQUEST;
   if (NB_SHARE) {
     NB_DIRS = []; NB_CURDIR = null; NB_WORDS = {};
   }
@@ -3774,16 +3724,17 @@ async function goNotebook() {
   NB_PICK_MODE = 'mine';
   closeNbPicker();
   $('nb-sharepanel').hidden = true;
-  go('notebook');
+  if (!restoring) go('notebook');
+  const request = requests.begin('notebook');
   renderNbStrip();
   nbState('正在加载生词本…');
   let result;
-  try { result = await api('/notebooks'); }
+  try { result = await api('/notebooks', request); }
   catch {
-    if (request === NB_REQUEST) nbState('生词本加载失败', '重试', goNotebook);
+    if (request.current()) nbState('生词本加载失败', '重试', goNotebook);
     return;
   }
-  if (request !== NB_REQUEST) return;
+  if (!request.current()) return;
   NB_LIST = result.items || [];
   renderNbTabs();
   loadNbFavCount(); // 顶部卡片计数（不阻塞）
@@ -3796,13 +3747,16 @@ async function goNotebook() {
     if (CUR_SCREEN === 'notebook') nbNewStart('nb');
     return;
   }
+  if (restoring && view.id && view.id !== NB_CUR) {
+    NB_CUR = view.id; NB_CURDIR = null; NB_DIRS = []; NB_WORDS = {};
+  }
   const savedNb = localStorage.getItem('ts_nb_cur');
   if (!NB_LIST.some(x => x.id === NB_CUR)) {
     NB_CUR = NB_LIST.some(x => x.id === savedNb) ? savedNb : NB_LIST[0].id;
     NB_DIRS = []; NB_CURDIR = null; NB_WORDS = {};
     $('nb-words').replaceChildren();
   }
-  await nbLoadTree(localStorage.getItem('ts_nb_dir'));
+  await nbLoadTree(view?.dir || localStorage.getItem('ts_nb_dir'));
 }
 
 async function loadNbFavCount() {
@@ -3814,6 +3768,7 @@ async function loadNbFavCount() {
 }
 
 async function nbSwitchTo(id) {
+  nbPlayStop(); wsStopAudio(); closePodcast();
   NB_CUR = id; NB_WORDS = {}; NB_CURDIR = null; NB_DIRS = [];
   $('nb-words').replaceChildren();
   $('nb-sharepanel').hidden = true;
@@ -3823,17 +3778,18 @@ async function nbSwitchTo(id) {
 }
 
 async function nbLoadTree(target) {
-  const request = ++NB_REQUEST;
+  const request = requests.begin('notebook');
+  requests.cancel('open');
   closeNbPicker();
   renderNbStrip();
   nbState('正在加载目录…');
   let result;
-  try { result = await api('/notebooks/' + NB_CUR + '/tree'); }
+  try { result = await api('/notebooks/' + NB_CUR + '/tree', request); }
   catch {
-    if (request === NB_REQUEST) nbState('目录加载失败', '重试', () => nbLoadTree(target));
+    if (request.current()) nbState('目录加载失败', '重试', () => nbLoadTree(target));
     return;
   }
-  if (request !== NB_REQUEST) return;
+  if (!request.current()) return;
   NB_DIRS = result.dirs || [];
   if (target && NB_DIRS.some(d => d.id === target)) return nbOpenDir(target);
   NB_CURDIR = null;
@@ -4110,14 +4066,20 @@ function renderNbFavs(box) {
 }
 
 async function nbOpenDir(dirId) {
-  const request = ++NB_REQUEST;
+  const request = requests.begin('notebook');
+  requests.cancel('open');
   assocClose();
   nbPlayStop();
   clipStopAll();
   // 本课播客绑「第N课」：同一课里换子目录（会话/语法解释/习题…）继续放，换课才关
   if (LPOD && LPOD.key !== 'word-' + nbDirLessonNo(dirId)) lpodClose();
-  if (NB_CURDIR !== dirId) $('nb-words').replaceChildren();
+  if (NB_CURDIR !== dirId) {
+    $('nb-words').replaceChildren();
+    wsStopAudio();
+    closePodcast();
+  }
   NB_CURDIR = dirId;
+  screens.save('notebook');
   $('nb-sharepanel').hidden = true;
   if (!NB_SHARE) localStorage.setItem('ts_nb_dir', dirId);
   renderNbStrip();
@@ -4125,13 +4087,13 @@ async function nbOpenDir(dirId) {
   let r;
   try {
     r = NB_SHARE
-      ? await api('/shared/notebooks/' + NB_SHARE.id + '/dir/' + dirId + '/words')
-      : await api('/notebooks/dir/' + dirId + '/words');
+      ? await api('/shared/notebooks/' + NB_SHARE.id + '/dir/' + dirId + '/words', request)
+      : await api('/notebooks/dir/' + dirId + '/words', request);
   } catch {
-    if (request === NB_REQUEST) nbState('目录中的生词加载失败', '重试', () => nbOpenDir(dirId));
+    if (request.current()) nbState('目录中的生词加载失败', '重试', () => nbOpenDir(dirId));
     return;
   }
-  if (request !== NB_REQUEST) return;
+  if (!request.current()) return;
   NB_WORDS[dirId] = r.items || [];
   renderNbWords();
   // 句式条目（〜さん之类）后台补具体例句：fire-and-forget，补完后听力题才有意义可听
@@ -4189,14 +4151,14 @@ function renderNbWords() {
 }
 
 // ---- 共享生词本：只读浏览 / 共享开关 ----
-async function nbOpenShare(sharedId) {
+async function nbOpenShare(sharedId, view) {
+  const request = requests.begin(CUR_SCREEN === 'notebook' ? 'notebook' : 'open');
   stopPlay();
   nbPlayStop();
   assocClose();
   clipStopAll();
   let d;
-  try { d = await api('/shared/notebooks/' + sharedId); } catch (e) { toast(e.message); return; }
-  ++NB_REQUEST;
+  try { d = await api('/shared/notebooks/' + sharedId, request); } catch (e) { if (request.current()) toast(e.message); return; }
   NB_SHARE = { id: d.id, name: d.name, owner: d.owner, intro: d.intro || '' };
   NB_DIRS = d.dirs || [];
   NB_CURDIR = null;
@@ -4205,28 +4167,31 @@ async function nbOpenShare(sharedId) {
   NB_PICK_MODE = 'mine';
   $('nb-sharepanel').hidden = true;
   // 从资源版块直接进来时本列表可能还没拉过，补一次让顶部卡片计数正确
-  if (!NB_LIST.length) { try { NB_LIST = (await api('/notebooks')).items || []; } catch {} }
+  if (!NB_LIST.length) { try { NB_LIST = (await api('/notebooks', request)).items || []; } catch {} }
+  if (!request.current()) return;
   loadNbFavCount();
-  go('notebook');
+  if (!view) go('notebook');
   renderNbStrip();
   renderNbTabs();
   $('nb-words').innerHTML = '';
+  if (view?.dir) return nbOpenDir(view.dir);
   nbChooseDir();
 }
 
 async function nbOpenOwnedCopy(nbId) {
-  NB_SHARE = null;
+  const request = requests.begin('open');
   if (!NB_LIST.find(x => x.id === nbId)) {
-    try { NB_LIST = (await api('/notebooks')).items || []; } catch (e) { toast(e.message); return; }
+    try { NB_LIST = (await api('/notebooks', request)).items || []; } catch (e) { if (request.current()) toast(e.message); return; }
   }
   if (!NB_LIST.find(x => x.id === nbId)) { toast('副本已不存在'); return; }
+  NB_SHARE = null;
   go('notebook');
   await nbSwitchTo(nbId);
   renderNbTabs();
 }
 
 function nbLeaveShare() {
-  ++NB_REQUEST;
+  requests.cancel('notebook');
   NB_SHARE = null;
   NB_DIRS = []; NB_CURDIR = null; NB_WORDS = {}; NB_SEL_WORD = null;
   $('nbp-panel').hidden = true;
@@ -4797,6 +4762,7 @@ function assocToggle(w, it, btn) {
 }
 
 async function assocAdd(w, it, btn) {
+  const dir = NB_CURDIR;
   if (btn.disabled) return;
   if (!NB_CURDIR) { toast('先选择目录'); return; }
   btn.disabled = true;
@@ -4808,6 +4774,7 @@ async function assocAdd(w, it, btn) {
       method: 'POST',
       body: JSON.stringify({ surface: it.surface, reading: it.reading, meaning: it.meaning }),
     });
+    if (dir !== NB_CURDIR) return;
     if (ap) ap.textContent = '✓';
     btn.classList.add('added');
     btn.classList.remove('on');
@@ -4831,6 +4798,7 @@ async function assocAdd(w, it, btn) {
 
 // assocRemove 取消加入：移除当前目录关联；词若无人使用且没有学习记录，后端会连词一起删掉
 async function assocRemove(it, btn) {
+  const dir = NB_CURDIR;
   if (btn.disabled) return;
   if (!NB_CURDIR) { toast('先选择目录'); return; }
   let wordId = btn.dataset.wid;
@@ -4841,6 +4809,7 @@ async function assocRemove(it, btn) {
   if (ap) ap.textContent = '…';
   try {
     const r = await api('/notebooks/dir/' + NB_CURDIR + '/words/' + wordId, { method: 'DELETE' });
+    if (dir !== NB_CURDIR) return;
     const ai = ASSOC_ADDED.findIndex(x => x.word_id === wordId);
     if (ai >= 0) ASSOC_ADDED.splice(ai, 1);
     const items = NB_WORDS[NB_CURDIR] || [];
@@ -5140,46 +5109,12 @@ function rubySpoken(text, ruby) {
 
 // sayAudio 任意文本发音：/audio/say（服务端 text_audio 缓存）+ 本地 IndexedDB 二级缓存
 // ruby 传入时按注音合成，纠 Azure 多音字误读（如 町→ちょう）；缓存键带读音避免命中旧误读音频
-async function sayAudio(text, btn, retry, ruby) {
-  try {
-    markBtnBusy(btn);
-    const spoken = rubySpoken(text, ruby);
-    const useRuby = !!spoken;
-    const key = 'say:' + text + (useRuby ? '|rb2:' + spoken : '');
-    let url;
-    const hit = await idbGet(key);
-    // 小于 1KB 的缓存块视为坏缓存（曾出现空/截断 blob 被照播成"没声音"）：丢弃重取
-    if (hit && hit.blob && hit.blob.size >= 1024) {
-      idbTouch(key);
-      url = URL.createObjectURL(hit.blob);
-    } else {
-      const r = await fetchAuth('/api/v1/audio/say', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(useRuby ? { text, ruby } : { text }),
-      });
-      if (!r.ok) throw new Error(await audioErrMsg(r));
-      const blob = await r.blob();
-      idbPut(key, blob);
-      url = URL.createObjectURL(blob);
-    }
-    wsStopAudio();
-    WS_AUDIO = new Audio(url);
-    const a = WS_AUDIO;
-    WS_AUDIO.onended = () => { restoreBtnIcon(btn); };
-    WS_AUDIO.onerror = () => { restoreBtnIcon(btn); toast('播放失败：音频解码错误'); };
-    await playUnlock(a);
-    // 播了但不走字 = 本地缓存坏流：丢缓存重取一次（2026-11-06 用户设备曾缓存静音块）
-    setTimeout(() => {
-      if (!retry && WS_AUDIO === a && !a.paused && a.currentTime < 0.05) {
-        wsStopAudio(); idbDel(key); sayAudio(text, btn, true, ruby);
-      }
-    }, 800);
-    setTimeout(() => wsAudioDbg(a, '句'), 900);
-  } catch (e) {
-    restoreBtnIcon(btn);
-    toast('点播失败：' + e.message);
-  }
+function sayAudio(text, btn, retry, ruby) {
+  const spoken = rubySpoken(text, ruby);
+  return playWordAudio(btn, signal => sayBlobURL(text, undefined, ruby, signal), {
+    prefix: '点播失败：', tag: '句', cacheKey: 'say:' + text + (spoken ? '|rb2:' + spoken : ''),
+    retry: !retry && (() => sayAudio(text, btn, true, ruby)),
+  });
 }
 
 // ============ 问AI（句子/语法点上下文对话，MiniMax M3 最高思考）============
@@ -5289,6 +5224,7 @@ function openAiAskWsf(c) {
 }
 
 async function aiOpen(histKey, { hint, placeholder, ctxHTML }) {
+  if (AI_ABORT) { AI_ABORT.abort(); AI_ABORT = null; aiSetBusy(false); }
   $('ai-ctx').innerHTML = `
     <button class="ai-clear" id="ai-clear" title="清空聊天记录">清空记录</button>
     ${ctxHTML}`;
@@ -5296,6 +5232,7 @@ async function aiOpen(histKey, { hint, placeholder, ctxHTML }) {
   $('ai-q').value = '';
   $('ai-q').placeholder = placeholder;
   go('aiask');
+  const request = requests.begin('chat');
   const clearBtn = $('ai-clear');
   clearBtn.onclick = async () => {
     if (!clearBtn.dataset.arm) {
@@ -5327,7 +5264,7 @@ async function aiOpen(histKey, { hint, placeholder, ctxHTML }) {
   };
   const HINT = `<p class="hint">${esc(hint)}</p>`;
   try {
-    const r = await api('/ai/chat?text=' + encodeURIComponent(histKey));
+    const r = await api('/ai/chat?text=' + encodeURIComponent(histKey), request);
     const items = r.items || [];
     $('ai-msgs').innerHTML = items.length ? '' : HINT;
     for (const m of items) {
@@ -5335,9 +5272,9 @@ async function aiOpen(histKey, { hint, placeholder, ctxHTML }) {
       else aiBubble('ai', '<div class="ai-reply">' + mdRender(m.content) + '</div>');
     }
   } catch {
-    $('ai-msgs').innerHTML = HINT;
+    if (request.current()) $('ai-msgs').innerHTML = HINT;
   }
-  setTimeout(() => $('ai-q').focus(), 50);
+  setTimeout(() => { if (request.current()) $('ai-q').focus(); }, 50);
 }
 
 function aiBubble(role, html) {
@@ -5421,15 +5358,16 @@ async function aiRun(q, bub) {
   const thk = bub.querySelector('.ai-thinking');
   const live = bub.querySelector('.ai-thinklive');
   const rep = bub.querySelector('.ai-reply');
+  requests.cancel('chat');
   const ctl = new AbortController();
   AI_ABORT = ctl;
   aiSetBusy(true);
-  let reply = '', reasoning = '';
+  let reply = '', reasoning = '', completed = false;
   let replyFrame = null;
   try {
-    const r = await fetch('/api/v1/ai/ask', {
+    const r = await fetchAuth('/api/v1/ai/ask', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + TOKEN },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...AI_CTX, question: q }),
       signal: ctl.signal,
     });
@@ -5469,6 +5407,7 @@ async function aiRun(q, bub) {
             });
           }
         } else if (ev === 'done') {
+          completed = true;
           const j = JSON.parse(data);
           reply = j.reply || reply;
           reasoning = j.reasoning || reasoning;
@@ -5477,7 +5416,7 @@ async function aiRun(q, bub) {
         }
       }
     }
-    if (!reply) throw new Error('AI 返回空回复');
+    if (!completed || !reply) throw new Error('AI 返回空回复');
     thk.style.display = 'none';
     live.remove();
     if (reasoning) {
@@ -5494,6 +5433,7 @@ async function aiRun(q, bub) {
     thk.style.display = 'none';
     live.remove();
     if (e && e.name === 'AbortError') {
+      if (AI_ABORT !== ctl || CUR_SCREEN !== 'aiask') return;
       if (reply) {
         rep.innerHTML = mdRender(reply) + '<div class="ai-stopped">已停止生成</div>';
       } else {
@@ -5512,8 +5452,10 @@ async function aiRun(q, bub) {
     rep.appendChild(btn);
   } finally {
     if (replyFrame !== null) cancelAnimationFrame(replyFrame);
-    AI_ABORT = null;
-    aiSetBusy(false);
+    if (AI_ABORT === ctl) {
+      AI_ABORT = null;
+      aiSetBusy(false);
+    }
   }
 }
 
@@ -5544,7 +5486,7 @@ function zhSpeechText(s) {
   return t.replace(/^[,，、;；:：.。\-—]+|[,，、;；:：.。\-—]+$/g, '').trim();
 }
 
-async function sayBlobURL(text, voice, ruby) {
+async function sayBlobURL(text, voice, ruby, signal) {
   // 日语（无 voice）与 sayAudio 共用缓存键，带注音时按读音合成，避免全播把 良い 读成 いい
   const spoken = voice ? '' : rubySpoken(text, ruby);
   const key = voice ? 'say:' + voice + ':' + text
@@ -5552,7 +5494,7 @@ async function sayBlobURL(text, voice, ruby) {
   const hit = await idbGet(key);
   if (hit && hit.blob && hit.blob.size >= 1024) { idbTouch(key); return URL.createObjectURL(hit.blob); }
   const r = await fetchAuth('/api/v1/audio/say', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    signal, method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(spoken ? { text, ruby } : voice ? { text, voice } : { text }),
   });
   if (!r.ok) throw new Error(await audioErrMsg(r));
@@ -5604,9 +5546,10 @@ async function nbPlayStart() {
     const k = items.findIndex(it => it.w.word_id === NB_SEL_WORD);
     if (k > 0) start = k;
   }
-  PL = { items, i: start, loop: 0, audio: new Audio(), follow: true, autoScrolling: false, paused: false };
-  PL.audio.addEventListener('ended', () => nbPlayNext());
-  PL.audio.addEventListener('error', () => { toast('音频播放出错，跳下一条'); nbPlayNext(); });
+  PL = { items, i: start, loop: 0, audio: audioCoordinator.create(), follow: true, autoScrolling: false, paused: false };
+  const player = PL;
+  PL.audio.addEventListener('ended', () => { if (PL === player) nbPlayNext(); });
+  PL.audio.addEventListener('error', () => { if (PL !== player) return; toast('音频播放出错，跳下一条'); nbPlayNext(); });
   // 部分移动端浏览器要等元数据就绪才认 playbackRate：加载后补设一次
   PL.audio.addEventListener('loadedmetadata', () => {
     if (!PL) return;
@@ -5623,7 +5566,13 @@ async function nbPlayStart() {
 }
 
 function nbPlayStop() {
-  if (PL) { clearTimeout(PL.gapTimer); try { PL.audio.pause(); } catch (e) {} PL = null; }
+  requests.cancel('playlist');
+  if (PL) {
+    clearTimeout(PL.gapTimer);
+    PL.audio.pause();
+    audioCoordinator.release(PL.audio.src);
+    PL = null;
+  }
   document.querySelectorAll('#nb-words .playing').forEach(x => x.classList.remove('playing'));
   const bar = $('nb-nowbar');
   if (bar) bar.hidden = true;
@@ -5757,7 +5706,9 @@ function nbPlayPause() {
     $('nb-now-pause').textContent = '⏸ 暂停';
     clipStopAll(); // 继续全播时停掉原声面板里的音频，避免两路声音重叠
     if (PL.gapPending) { PL.gapPending = false; nbPlayStep(); return; } // 停顿中暂停：继续时直接推进
-    playUnlock(PL.audio).catch(() => nbPlayNext());
+    if (PL.loading) return;
+    const player = PL;
+    playUnlock(PL.audio).catch(() => { if (PL === player && !PL.paused) nbPlayNext(); });
   } else {
     PL.paused = true;
     $('nb-now-pause').textContent = '▶ 继续';
@@ -5792,27 +5743,33 @@ function nbPlayHighlight(it) {
   $('nb-now-text').textContent = `遍 ${PL.loop + 1}/${PL_CFG.loop} · 词 ${wi}/${words.length} ${it.w.surface}${sent}${zh}`;
 }
 
-async function nbPlayStep(autoplay = true) {
+async function nbPlayStep() {
   if (!PL) return;
   const it = PL.items[PL.i];
   nbPlayHighlight(it);
+  const request = requests.begin('playlist');
+  PL.loading = true;
   const pl = PL, idx = PL.i; // 连续跳转时丢弃过期请求，避免旧音频盖掉新选的项
   try {
     let url;
-    if (it.kind === 'word') url = await wordAudioBlobURL(it.w.word_id, it.w.reading);
-    else if (it.kind === 'wmean') url = await sayBlobURL(it.say, ZH_VOICE);
-    else if (it.kind === 'pmean') url = await sayBlobURL(it.p.translation, ZH_VOICE);
-    else if (it.kind === 'phrase') url = await sayBlobURL(it.p.text, undefined, phraseSpeechRuby(it.w, it.p));
-    else if (it.kind === 'smean') url = await sayBlobURL(it.s.translation, ZH_VOICE);
-    else url = await sayBlobURL(it.s.text, undefined, it.s.ruby_tokens);
-    if (PL !== pl || PL.i !== idx) return;
+    if (it.kind === 'word') url = await wordAudioBlobURL(it.w.word_id, it.w.reading, false, request.signal);
+    else if (it.kind === 'wmean') url = await sayBlobURL(it.say, ZH_VOICE, undefined, request.signal);
+    else if (it.kind === 'pmean') url = await sayBlobURL(it.p.translation, ZH_VOICE, undefined, request.signal);
+    else if (it.kind === 'phrase') url = await sayBlobURL(it.p.text, undefined, phraseSpeechRuby(it.w, it.p), request.signal);
+    else if (it.kind === 'smean') url = await sayBlobURL(it.s.translation, ZH_VOICE, undefined, request.signal);
+    else url = await sayBlobURL(it.s.text, undefined, it.s.ruby_tokens, request.signal);
+    if (!request.current() || PL !== pl || PL.i !== idx) { audioCoordinator.release(url); return; }
+    audioCoordinator.release(PL.audio.src);
+    PL.loading = false;
     PL.audio.src = url;
     const rate = rateFor(it);
     PL.audio.defaultPlaybackRate = rate;
     PL.audio.playbackRate = rate;
-    if (autoplay) await playUnlock(PL.audio);
+    if (!PL.paused) await playUnlock(PL.audio, request.signal);
   } catch (e) {
-    if (PL !== pl || PL.i !== idx) return;
+    if (!request.current() || PL !== pl || PL.i !== idx) return;
+    PL.loading = false;
+    if (PL.paused) { PL.gapPending = true; return; }
     toast('获取音频失败，跳过：' + e.message);
     nbPlayNext();
   }
@@ -5909,7 +5866,7 @@ function nbPlayApplyCfg() {
   PL.i = idx;
   PL.follow = true;
   try { PL.audio.pause(); } catch (e) {}
-  nbPlayStep(!PL.paused);
+  nbPlayStep();
 }
 
 // ============ 语法本（语法解释 + 表达扩展，例句联动课文本/生词本）============
@@ -5943,14 +5900,17 @@ async function setGrammarBook(book) {
   showGraList();
   $('gra-list').innerHTML = '<p class="hint">加载中…</p>';
   try { await loadGrammarLessons(true); }
-  catch (e) { $('gra-list').innerHTML = `<p class="hint">加载失败：${esc(e.message)}</p>`; return; }
+  catch (e) { if (e.name === 'AbortError') return; $('gra-list').innerHTML = `<p class="hint">加载失败：${esc(e.message)}</p>`; return; }
   renderGraList();
   loadGraCount();
 }
 
 async function loadGrammarLessons(force) {
   if (GRAM_LESSONS && !force) return GRAM_LESSONS;
-  const r = await api('/grammar/lessons?book=' + encodeURIComponent(GRAM_BOOK));
+  const book = GRAM_BOOK;
+  const request = requests.begin('grammar-list');
+  const r = await api('/grammar/lessons?book=' + encodeURIComponent(book), request);
+  if (book !== GRAM_BOOK) throw new DOMException('', 'AbortError');
   GRAM_LESSONS = r.lessons || [];
   return GRAM_LESSONS;
 }
@@ -5965,20 +5925,23 @@ async function loadGraCount() {
   } catch {}
 }
 
-async function goGrammar() {
+async function goGrammar(restoring) {
   stopPlay();
-  go('grammar');
+  if (restoring !== true) go('grammar');
   showGraList();
   if (!GRAM_LESSONS) {
     $('gra-list').innerHTML = '<p class="hint">加载中…</p>';
     try { await loadGrammarLessons(); }
-    catch (e) { $('gra-list').innerHTML = `<p class="hint">加载失败：${esc(e.message)}</p>`; return; }
+    catch (e) { if (e.name === 'AbortError') return; $('gra-list').innerHTML = `<p class="hint">加载失败：${esc(e.message)}</p>`; return; }
   }
   renderGraList();
 }
 
 function showGraList() {
+  wsStopAudio();
+  requests.cancel('grammar');
   GRAM = null;
+  screens.save('grammar');
   if (LPOD) lpodClose();
   $('gra-list-card').hidden = false;
   $('gra-lesson').hidden = true;
@@ -6085,12 +6048,15 @@ async function copyGraLesson(no, btn) {
   }
 }
 
-async function openGrammarLesson(no) {
+async function openGrammarLesson(no, restoring = false) {
   if (!TOKEN) { go('login'); return; }
-  if ($('gra-list-card') && !$('gra-list-card').hidden) GRAM_LIST_Y = window.scrollY;
+  if (!restoring && $('gra-list-card') && !$('gra-list-card').hidden) GRAM_LIST_Y = window.scrollY;
   stopPlay();
   if (LPOD) lpodClose();
-  go('grammar');
+  if (!restoring) go('grammar');
+  const request = requests.begin('grammar');
+  wsStopAudio();
+  GRAM = null;
   $('gra-list-card').hidden = true;
   $('gra-lesson').hidden = false;
   $('gra-detail').innerHTML = '<div class="card"><p class="hint">加载中…</p></div>';
@@ -6102,8 +6068,9 @@ async function openGrammarLesson(no) {
     GRAM_LESSONS = null;
     renderGraBooks();
   }
-  try { GRAM = await api(`/grammar/lessons/${no}?book=${encodeURIComponent(GRAM_BOOK)}`); }
-  catch (e) { $('gra-detail').innerHTML = `<div class="card"><p class="hint">${esc(e.message)}</p></div>`; return; }
+  try { GRAM = await api(`/grammar/lessons/${no}?book=${encodeURIComponent(GRAM_BOOK)}`, request); }
+  catch (e) { if (!request.current()) return; $('gra-detail').innerHTML = `<div class="card"><p class="hint">${esc(e.message)}</p></div>`; return; }
+  screens.save('grammar');
   renderGraDetail();
 }
 
@@ -6333,8 +6300,9 @@ function nbGrammarLessonNo() {
 async function openNotebookAt(ref) {
   if (!ref || !ref.notebook_id) return;
   stopPlay();
-  try { NB_LIST = (await api('/notebooks')).items || []; }
-  catch (e) { alert(e.message); return; }
+  const opening = requests.begin('open');
+  try { NB_LIST = (await api('/notebooks', opening)).items || []; }
+  catch (e) { if (opening.current()) alert(e.message); return; }
   if (!NB_LIST.find(x => x.id === ref.notebook_id)) { toast('找不到对应的生词本'); return; }
   NB_SHARE = null;
   NB_CUR = ref.notebook_id;
@@ -6358,17 +6326,16 @@ async function openNotebookAt(ref) {
 
 // ============ 语法测验（题目预生成入库，点选即判，答完给结果）============
 let QZ = null;      // {title, book, lesson, questions, i, answers:[{chosen,ok}]}
-let QZ_REQ = 0;     // 请求序号：离开/重开后丢弃旧响应
 
 const QZ_KIND = { cloze: '完形', form: '接续', discriminate: '辨析', expression: '情景', conjugate: '变形' };
 
 async function startGraQuiz(opts = {}) {
   if (!TOKEN) { go('login'); return; }
-  const req = ++QZ_REQ;
   stopPlay();
   if (WS_AUDIO) { WS_AUDIO.pause(); WS_AUDIO = null; }
   QZ = null;
   go('quiz');
+  const req = requests.begin('quiz');
   $('quiz-save').hidden = true;
   $('quiz-title').textContent = opts.set ? '语法专项' : opts.lesson ? `第${opts.lesson}课 · 语法测验` : '语法测验';
   $('quiz-count').textContent = '';
@@ -6379,13 +6346,13 @@ async function startGraQuiz(opts = {}) {
   else if (opts.lesson) params.set('lesson', String(opts.lesson));
   else params.set('n', '20');
   let r;
-  try { r = await api('/grammar/quiz?' + params.toString()); }
+  try { r = await api('/grammar/quiz?' + params.toString(), req); }
   catch (e) {
-    if (req !== QZ_REQ) return;
+    if (!req.current()) return;
     $('quiz-body').innerHTML = `<div class="card"><p class="hint">加载失败：${esc(e.message)}</p></div>`;
     return;
   }
-  if (req !== QZ_REQ || CUR_SCREEN !== 'quiz') return;
+  if (!req.current() || CUR_SCREEN !== 'quiz') return;
   const qs = r.questions || [];
   QZ = {
     title: r.title || '', book: r.book || GRAM_BOOK, lesson: r.lesson_no || 0, set: opts.set || '',
@@ -6662,7 +6629,6 @@ document.addEventListener('keydown', e => {
 // 点句 seek、句末自动停（听读），连续播放自动高亮（连听）。
 let REC_LIST = [];
 let REC = null;            // {lesson, lines[]}
-let REC_RETURN_SCROLL = null;
 let REC_IDX = 0;
 let REC_MODE = 'read';
 let REC_REVEAL = false;
@@ -6765,7 +6731,7 @@ function recTryLoop(a) {
   REC_LOOP_N++;
   syncRecPlayBtn();
   setTimeout(() => {
-    if (!REC || REC_AUDIO !== a) return;
+    if (!REC || REC_AUDIO !== a || CUR_SCREEN !== 'recite-play' || REC_MODE !== 'listen') return;
     REC_IDX = 0;
     recSavePos();
     recHighlight(0, true);
@@ -6814,6 +6780,7 @@ function recSavePos() {
   if (!REC) return;
   const line = REC.lines[REC_IDX];
   if (!line) return;
+  screens.save('recite-play');
   localStorage.setItem('ts_rec_pos_' + REC.lesson.id, String(line.line_no));
   try {
     localStorage.setItem('ts_last_rec', JSON.stringify({
@@ -6879,9 +6846,9 @@ function recAltTokens(l, altText) {
   return text === altText ? toks : [];
 }
 // 词库汉字词按读音折叠：用户写「蟹座」而课文写「かに座」时按读音判对。
-let REC_FOLD = { n: -1, pairs: [] };
+let REC_FOLD = { words: null, pairs: [] };
 function recFoldMap() {
-  if (REC_FOLD.n === LIB_WORDS.length) return REC_FOLD.pairs;
+  if (REC_FOLD.words === LIB_WORDS) return REC_FOLD.pairs;
   const pairs = [];
   for (const w of LIB_WORDS) {
     if (!w || !w.surface || !w.reading) continue;
@@ -6899,7 +6866,7 @@ function recFoldMap() {
     if (s && r && s !== r) pairs.push([s, r]);
   }
   pairs.sort((a, b) => b[0].length - a[0].length);
-  REC_FOLD = { n: LIB_WORDS.length, pairs };
+  REC_FOLD = { words: LIB_WORDS, pairs };
   return pairs;
 }
 function recFoldReading(s) {
@@ -7123,6 +7090,7 @@ function recStopLoop() {
   REC_RAF = 0;
 }
 function recDropAudio() {
+  requests.cancel('rec-load');
   recStopLoop();
   if (REC_AUDIO) {
     const a = REC_AUDIO;
@@ -7140,6 +7108,7 @@ async function recAudio() {
   const id = REC.lesson.id;
   if (REC_AUDIO && REC_AUDIO_LESSON === id) return REC_AUDIO;
   if (REC_AUDIO_P && REC_AUDIO_P_ID === id) return REC_AUDIO_P;
+  const load = requests.begin('rec-load');
   const p = (async () => {
     let blob;
     const hit = await idbGet('lec:' + id);
@@ -7147,14 +7116,15 @@ async function recAudio() {
       blob = hit.blob;
       idbTouch('lec:' + id);
     } else {
-      const r = await fetchAuth('/api/v1/recitation/lessons/' + id + '/audio');
+      const r = await fetchAuth('/api/v1/recitation/lessons/' + id + '/audio', load);
       if (!r.ok) throw new Error('音频获取失败 HTTP ' + r.status);
       blob = await r.blob();
       idbPut('lec:' + id, blob);
     }
+    load.signal.throwIfAborted();
     if (!REC || REC.lesson.id !== id) throw new Error('已切换课文');
     const url = URL.createObjectURL(blob);
-    const a = new Audio();
+    const a = audioCoordinator.create();
     a.preload = 'auto';
     a.src = url;
     a.playbackRate = REC_RATE;
@@ -7251,7 +7221,8 @@ function recLineStop(idx, a) {
   return Math.min(stop, (a && a.duration) || Infinity);
 }
 async function recPlayAt(idx, continuous, silent) {
-  if (!REC) return;
+  if (!REC || CUR_SCREEN !== 'recite-play') return;
+  const play = requests.begin('rec-play');
   if (PL) nbPlayStop();
   if (PIP_WIN && REC_MODE === 'listen') { PIP_SRC = 'rec'; PIP_SIG = ''; }
   idx = Math.max(0, Math.min(REC.lines.length - 1, idx));
@@ -7264,26 +7235,28 @@ async function recPlayAt(idx, continuous, silent) {
   try {
     a = await recAudio();
   } catch (e) {
-    if (!silent) toast(e.message);
+    if (play.current() && !silent && e.name !== 'AbortError') toast(e.message);
     return;
   }
-  if (!REC || REC.lines[idx] !== recLine()) return; // 等待期间用户已切到别的句子
+  if (!play.current() || !REC || REC.lines[idx] !== recLine()) return; // 等待期间用户已切到别的句子
   const l = REC.lines[idx];
   REC_STOP_AT = continuous ? null : recLineStop(idx, a);
   a.currentTime = l.start_ms / 1000;
   a.playbackRate = REC_RATE;
   try {
-    await playUnlock(a);
+    await playUnlock(a, play.signal);
     syncRecPlayBtn();
   } catch (e) {
-    if (!silent) toast('播放失败：' + e.message);
+    if (play.current() && !silent) toast('播放失败：' + e.message);
   }
 }
 async function recResumeLine() {
   const l = recLine();
   if (!l) return;
   let a;
-  try { a = await recAudio(); } catch (e) { toast(e.message); return; }
+  const play = requests.begin('rec-play');
+  try { a = await recAudio(); } catch (e) { if (play.current()) toast(e.message); return; }
+  if (!play.current() || l !== recLine()) return;
   const t = a.currentTime * 1000;
   if (t >= l.start_ms - 100 && t < l.end_ms) {
     REC_STOP_AT = recLineStop(REC_IDX, a);
@@ -7697,21 +7670,23 @@ function recRenderList() {
 }
 async function loadRecCount() {
   try {
-    REC_LIST = (await api('/recitation/lessons')).items || [];
-    const n = REC_LIST.reduce((s, x) => s + x.line_count, 0);
-    $('rec-desc').textContent = REC_LIST.length
-      ? `共 ${REC_LIST.length} 课 · ${n} 句 · 听读、背诵、听写、对戏，还能用消失术、中译日、通关赛挑战记忆。`
+    const list = (await api('/recitation/lessons')).items || [];
+    const n = list.reduce((s, x) => s + x.line_count, 0);
+    $('rec-desc').textContent = list.length
+      ? `共 ${list.length} 课 · ${n} 句 · 听读、背诵、听写、对戏，还能用消失术、中译日、通关赛挑战记忆。`
       : '还没有课文内容。';
   } catch {}
 }
-async function goRecite() {
+async function goRecite(restoring) {
   stopPlay();
-  go('recite');
+  if (restoring !== true) go('recite');
+  const request = requests.begin('recite');
   if (!REC_LIST.length) $('rec-list').innerHTML = '<p class="hint">载入中…</p>';
   if (!LIS_LIST.length) $('lis-list').innerHTML = '<p class="hint">载入中…</p>';
   setRecTab(REC_TAB);
 
   function showLoadError(listId, error, hasCache, renderList) {
+    if (!request.current()) return;
     const box = $(listId);
     const message = `<p class="hint">载入失败：${esc(error.message)}</p>`;
     if (hasCache) {
@@ -7723,23 +7698,26 @@ async function goRecite() {
   }
 
   await Promise.allSettled([
-    api('/recitation/lessons').then(r => {
+    api('/recitation/lessons', request).then(r => {
       REC_LIST = r.items || [];
       recRenderList();
     }, e => showLoadError('rec-list', e, REC_LIST.length, recRenderList)),
-    api('/listening/lessons').then(r => {
+    api('/listening/lessons', request).then(r => {
       LIS_LIST = r.items || [];
       lisRenderList();
     }, e => showLoadError('lis-list', e, LIS_LIST.length, lisRenderList)),
   ]);
 }
 async function openRec(id, opts = {}) {
-  REC_RETURN_SCROLL = null;
   stopPlay();
+  const request = requests.begin('open');
   let d;
-  try {
-    d = await api('/recitation/lessons/' + id);
-  } catch (e) { toast(e.message); return; }
+  try { d = await api('/recitation/lessons/' + id, request); }
+  catch (e) {
+    if (!request.current()) return;
+    if (opts.restoring) go('recite', { replace: true, view: { params: {} } });
+    toast(e.message); return;
+  }
   if (REC && REC.lesson.id !== id) recDropAudio();
   REC = d;
   const saved = parseInt(localStorage.getItem('ts_rec_pos_' + id) || '0', 10);
@@ -7761,27 +7739,29 @@ async function openRec(id, opts = {}) {
   clearTimeout(REC_ROLE_TIMER);
   $('rec-title').textContent = recTitle(d.lesson);
   recSavePos();
-  go('recite-play');
-  setRecMode('read');
+  if (!opts.restoring) go('recite-play');
+  setRecMode(opts.mode || 'read');
   window.scrollTo(0, 0);
   recAudio().catch(() => {});
   syncRecGrammarBtn();
-  if (opts.lineNo) recPlayAt(REC_IDX, false, true);
+  if (!opts.restoring && opts.lineNo) recPlayAt(REC_IDX, false, true);
 }
 
 async function syncRecGrammarBtn() {
   const btn = $('rec-gra-btn');
   if (!REC || !REC.lesson || !REC.lesson.lesson_no) { btn.hidden = true; return; }
+  const lesson = REC;
   const book = gramBookOfLesson(REC.lesson.lesson_no);
   try {
     const r = await api('/grammar/lessons?book=' + encodeURIComponent(book));
+    if (REC !== lesson) return;
     const it = (r.lessons || []).find(x => x.lesson_no === REC.lesson.lesson_no);
     btn.hidden = !it;
     btn.onclick = it ? () => openGrammarLesson(it.lesson_no) : null;
-  } catch { btn.hidden = true; }
+  } catch { if (REC === lesson) btn.hidden = true; }
 }
 function recLeave() {
-  REC_RETURN_SCROLL = window.scrollY;
+  REC_AUDIO_P = null; REC_AUDIO_P_ID = null;
   clearTimeout(REC_DICT_TIMER);
   clearTimeout(REC_ROLE_TIMER);
   REC_STOP_AT = null;
@@ -7812,6 +7792,7 @@ let REC_TAB = localStorage.getItem('ts_rec_tab') || 'text';
 
 function setRecTab(tab) {
   REC_TAB = tab === 'listen' || tab === 'train' ? tab : 'text';
+  screens.save('recite');
   localStorage.setItem('ts_rec_tab', REC_TAB);
   document.querySelectorAll('#rec-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === REC_TAB));
   $('rec-list').hidden = REC_TAB !== 'text';
@@ -7847,10 +7828,16 @@ function lisRenderList() {
 function lisSec(no) {
   return LIS && LIS.sections.find(s => s.section_no === +no);
 }
-async function openListen(id) {
+async function openListen(id, restoring = false) {
   stopPlay();
+  const request = requests.begin('open');
   let d;
-  try { d = await api('/listening/lessons/' + id); } catch (e) { toast(e.message); return; }
+  try { d = await api('/listening/lessons/' + id, request); }
+  catch (e) {
+    if (!request.current()) return;
+    if (restoring) go('recite', { replace: true, view: { params: { tab: 'listen' } } });
+    toast(e.message); return;
+  }
   lisStop();
   LIS = d;
   LIS_MODE = {};
@@ -7865,7 +7852,7 @@ async function openListen(id) {
   });
   $('lis-title').textContent = d.lesson.title;
   $('lis-meta').textContent = `${d.sections.length} 大题 · ${recFmt(d.lesson.duration_ms)}`;
-  go('listen-play');
+  if (!restoring) go('listen-play');
   window.scrollTo(0, 0);
   lisRender();
 }
@@ -7880,7 +7867,7 @@ function lisStop() {
 }
 function lisAudio() {
   if (!LIS_AUDIO) {
-    LIS_AUDIO = new Audio(LIS.audio_url);
+    LIS_AUDIO = audioCoordinator.create(LIS.audio_url);
     LIS_AUDIO.preload = 'auto';
     LIS_AUDIO.addEventListener('timeupdate', lisTick);
     LIS_AUDIO.addEventListener('ended', () => { LIS_SEC = null; syncLisPlayBtns(); });
@@ -8169,11 +8156,14 @@ function trainAPI(path) {
 }
 
 function trainStopAudio() {
+  requests.cancel('train-audio');
   if (TRAIN.raf) { cancelAnimationFrame(TRAIN.raf); TRAIN.raf = 0; }
   if (TRAIN.audio) { const a = TRAIN.audio; TRAIN.audio = null; try { a.pause(); } catch (e) {} }
 }
 function trainLeave() {
   trainStopAudio();
+  for (const url of TRAIN.audioCache.values()) audioCoordinator.release(url);
+  TRAIN.audioCache.clear();
   trainRecRelease();
 }
 
@@ -8225,12 +8215,13 @@ async function goTraining() {
   try { nbPlayStop(); } catch (e) {}
   trainStopAudio();
   go('train');
+  const request = requests.begin('train');
   $('train-step').textContent = '—';
   $('train-sub').textContent = '正在准备今日训练…';
   $('train-bar-fill').style.width = '0%';
   $('train-body').innerHTML = '<div class="card"><p class="hint">正在准备今日训练…</p></div>';
   try {
-    const d = await api(trainAPI('/training/today'));
+    const d = await api(trainAPI('/training/today'), request);
     TRAIN.items = d.items || [];
     TRAIN.i = 0;
     TRAIN.startedAt = Date.now();
@@ -8247,6 +8238,7 @@ async function goTraining() {
     }
     trainStartItem();
   } catch (e) {
+    if (!request.current()) return;
     $('train-sub').textContent = '';
     $('train-body').innerHTML = `<div class="card"><p class="err" style="display:block">加载失败：${esc(e.message)}</p></div>`;
   }
@@ -8306,7 +8298,9 @@ function trainAnswer(idx) {
     fb.textContent = ok ? '对' : '答案是：' + q.options[q.answer];
     fb.className = 'train-feedback ' + (ok ? 'ok' : 'bad');
   }
+  const advance = requests.begin('train-advance');
   setTimeout(() => {
+    if (!advance.current()) return;
     TRAIN.qIndex++;
     if (TRAIN.qIndex >= qs.length) trainListenDone();
     else trainRenderListen();
@@ -8346,8 +8340,10 @@ function trainReveal(passed, kwWrong, critWrong) {
   $('train-read').onclick = async () => {
     const b = $('train-read'); b.disabled = true;
     const st = $('train-read-state'); if (st) st.textContent = '跟读中…';
+    const repeat = requests.begin('train-repeat');
     await trainPlayLineOnce(it);
     await new Promise(r => setTimeout(r, 320));
+    if (!repeat.current() || !b.isConnected) return;
     await trainPlayLineOnce(it);
     if (st) st.textContent = '跟读完成，可以开始背了';
     b.disabled = false;
@@ -8424,20 +8420,25 @@ function trainHint() {
 }
 
 async function trainPlayLineOnce(line) {
+  if (CUR_SCREEN !== 'train' || TRAIN.line !== line) return;
+  trainStopAudio();
+  const request = requests.begin('train-audio');
   return new Promise(async resolve => {
     let done = false;
     const finish = () => { if (!done) { done = true; resolve(); } };
+    request.signal.addEventListener('abort', finish, { once: true });
     try {
       let url = TRAIN.audioCache.get(line.lesson_id);
       if (!url) {
-        const r = await fetchAuth('/api/v1/recitation/lessons/' + line.lesson_id + '/audio');
+        const r = await fetchAuth('/api/v1/recitation/lessons/' + line.lesson_id + '/audio', request);
         if (!r.ok) throw new Error(await audioErrMsg(r));
         const blob = await r.blob();
+        if (!request.current()) return;
         url = URL.createObjectURL(blob);
         TRAIN.audioCache.set(line.lesson_id, url);
       }
-      trainStopAudio();
-      const a = new Audio(url);
+      if (!request.current()) return;
+      const a = audioCoordinator.create(url);
       TRAIN.audio = a;
       const end = Math.max(line.start_ms / 1000 + 0.3, line.end_ms / 1000);
       a.addEventListener('loadedmetadata', async () => {
@@ -8457,13 +8458,11 @@ async function trainPlayLineOnce(line) {
       a.load();
     } catch (e) {
       try {
-        trainStopAudio();
-        const tts = await sayBlobURL(line.text, undefined, line.ruby);
-        const a = new Audio(tts);
-        TRAIN.audio = a;
-        a.onended = finish;
-        a.onerror = finish;
-        await playUnlock(a);
+        if (!request.current()) return;
+        await audioCoordinator.play(request.signal, signal => sayBlobURL(line.text, undefined, line.ruby, signal), {
+          start: playUnlock, ready: a => { TRAIN.audio = a; },
+        });
+        finish();
       } catch (e2) {
         toast('播放失败：' + e2.message);
         finish();
@@ -8473,6 +8472,7 @@ async function trainPlayLineOnce(line) {
 }
 
 function trainRecRelease() {
+  requests.cancel('train-mic');
   clearTimeout(TRAIN.timer); TRAIN.timer = 0;
   clearInterval(TRAIN.tick); TRAIN.tick = 0;
   const rec = TRAIN.rec;
@@ -8490,6 +8490,7 @@ function trainRecRelease() {
 }
 
 async function trainRecStart() {
+  const micRequest = requests.begin('train-mic');
   const st = $('train-recstate');
   const mic = $('train-mic');
   trainStopAudio();
@@ -8499,6 +8500,7 @@ async function trainRecStart() {
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    if (!micRequest.current()) { stream.getTracks().forEach(t => t.stop()); return; }
     TRAIN.stream = stream;
     const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
     const mime = types.find(m => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
@@ -8506,7 +8508,7 @@ async function trainRecStart() {
     TRAIN.rec = rec;
     TRAIN.chunks = [];
     rec.ondataavailable = e => { if (e.data && e.data.size) TRAIN.chunks.push(e.data); };
-    rec.onstop = () => trainRecFinish();
+    rec.onstop = () => { if (micRequest.current()) trainRecFinish(); };
     rec.start(250);
     TRAIN.t0 = Date.now();
     if (mic) mic.classList.add('on');
@@ -8516,6 +8518,7 @@ async function trainRecStart() {
     }, 200);
     TRAIN.timer = setTimeout(trainRecStop, 15000);
   } catch (e) {
+    if (!micRequest.current()) return;
     if (st) {
       const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
       st.textContent = denied ? '麦克风权限被拒绝：允许后重试，或点「不计，先过」。' : '录音启动失败：' + ((e && e.message) || '请稍后再试');
@@ -8537,6 +8540,7 @@ function trainRecStop() {
 }
 
 async function trainRecFinish() {
+  const request = requests.begin('train-mic');
   const rec = TRAIN.rec;
   TRAIN.rec = null;
   if (TRAIN.stream) {
@@ -8551,8 +8555,9 @@ async function trainRecFinish() {
   if (!chunks.length) { if (st) st.textContent = '没录到声音，再试一次。'; return; }
   try {
     const wav = await oralWav(new Blob(chunks, { type: (rec && rec.mimeType) || 'audio/webm' }));
-    const r = await fetchAuth('/api/v1/speech/recognize', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+    const r = await fetchAuth('/api/v1/speech/recognize', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav, signal: request.signal });
     const b = await r.json().catch(() => ({}));
+    if (!request.current()) return;
     if (!r.ok) throw new Error((b && b.error && b.error.message) || ('HTTP ' + r.status));
     const text = String(b.text || '').trim();
     if (!text) {
@@ -8605,7 +8610,8 @@ function trainReciteJudge(text) {
   }
   const st = $('train-recstate');
   if (st) st.textContent = '识别：' + text;
-  setTimeout(() => trainPlayLineOnce(line), 260);
+  const replay = requests.begin('train-replay');
+  setTimeout(() => { if (replay.current()) trainPlayLineOnce(line); }, 260);
 }
 
 function trainReciteDone(pending, score, text, hinted) {
@@ -8707,7 +8713,11 @@ function renderRecLines() {
 }
 function setRecMode(mode) {
   if (!REC) return;
+  // 听写允许用生词库的汉字写法匹配假名。离线时继续使用已有读音。
+  if (mode === 'dict' && LIB_STALE) loadLibWords(requests.begin('dict-words')).catch(() => {});
+  requests.cancel('rec-play');
   REC_MODE = mode;
+  screens.save('recite-play');
   REC_LOOP_N = 0;
   REC_REVEAL = false;
   REC_DICT_TRIES = 0;
@@ -9612,7 +9622,9 @@ function podLog(msg, replace) {
 async function podOpen(kind, id, slot) {
   if (!id) { return; }
   if (LPOD) lpodClose();
-  POD_SRC = { kind, id };
+  closePodcast();
+  const source = POD_SRC = { kind, id };
+  $('pod-gen').disabled = false;
   POD_EST = null;
   podMount(slot);
   $('pod-panel').hidden = false;
@@ -9624,8 +9636,10 @@ async function podOpen(kind, id, slot) {
   const q = kind === 'dir' ? 'dir_id=' + id : 'lesson_id=' + id;
   let job = null;
   try { job = await api('/podcast/jobs/latest?' + q); } catch (e) { /* 没有任务，正常 */ }
+  if (POD_SRC !== source) return;
   if (job && ['queued', 'writing', 'synthesizing'].includes(job.status)) {
     podReset();
+    $('pod-gen').disabled = true;
     POD_T0 = Date.now();
     podLogInit();
     podLog('接着上次的进度（任务在服务端跑，关页面也不会断）');
@@ -9634,18 +9648,27 @@ async function podOpen(kind, id, slot) {
   }
   try {
     const meta = await api(podSrcPath() + id);
-    await podLoad(meta);
+    if (source === POD_SRC) await podLoad(meta);
   } catch (e) {
+    if (source !== POD_SRC) return;
     podReset();
+    if (job?.status === 'error') {
+      podLogInit();
+      POD_T0 = Date.now();
+      podLog('失败：' + (job.error || '未知错误'));
+      $('pod-state').textContent = '生成失败';
+    }
   }
 }
 // podEstimate 生成前的时长/成本预估：长片一集十几分钟、按 token 计费，先让你知道要花多少
 let POD_EST = null;
 async function podEstimate() {
   if (!POD_SRC) return null;
+  const source = POD_SRC;
   const q = POD_SRC.kind === 'dir' ? 'dir_id=' + POD_SRC.id : 'lesson_id=' + POD_SRC.id;
   try {
     const e = await api('/podcast/estimate?' + q);
+    if (source !== POD_SRC) return null;
     POD_EST = e;
     const btn = $('pod-gen');
     btn.textContent = '生成播客（约 ' + e.est_minutes + ' 分钟）';
@@ -9675,8 +9698,10 @@ async function podLoad(meta) {
   $('pod-state').textContent = '已生成 · ' + meta.rounds + ' 轮 · ' + podFmt(meta.duration_ms);
   podRenderList(); // 列表与时间轴先出来：长集音频 15—25MB，不能等整包下载（手机上打不开，2026-11-04 实测）
   podTick();
+  const player = POD;
   const pj = await api('/podcast/' + meta.episode_id + '/play');
-  const a = new Audio();
+  if (POD !== player) return;
+  const a = audioCoordinator.create();
   a.preload = 'metadata';
   a.src = pj.url; // 浏览器原生流式 + Range：秒开、能拖进度、不用把整集读进内存
   POD.audio = a;
@@ -9685,6 +9710,7 @@ async function podLoad(meta) {
   a.addEventListener('timeupdate', podTick);
   a.addEventListener('ended', () => { $('pod-play').textContent = '▶'; });
   a.addEventListener('loadedmetadata', () => {
+    if (POD !== player) return;
     const pos = parseFloat(localStorage.getItem('ts_pod_pos_' + POD.id) || '0'); // 记住上次位置（毫秒）
     if (pos > 1000 && pos < meta.duration_ms - 3000) a.currentTime = pos / 1000;
   });
@@ -9696,10 +9722,11 @@ async function podLoad(meta) {
     const at = a.currentTime;
     try {
       const np = await api('/podcast/' + meta.episode_id + '/play');
+      if (POD !== player) return;
       a.src = np.url;
       a.currentTime = at;
     } catch (e) {
-      $('pod-state').textContent = '音频加载失败，请重试';
+      if (POD === player) $('pod-state').textContent = '音频加载失败，请重试';
     }
   });
 }
@@ -9759,6 +9786,12 @@ function podPlay(on) {
   if (!POD || !POD.audio) return;
   if (on) { POD.follow = true; POD.audio.play(); $('pod-play').textContent = '⏸'; }
   else { POD.audio.pause(); $('pod-play').textContent = '▶'; }
+}
+function closePodcast() {
+  requests.cancel('podcast');
+  POD_SRC = null;
+  podStopAudio();
+  $('pod-panel').hidden = true;
 }
 function podStopAudio() {
   if (POD && POD.audio) { try { POD.audio.pause(); POD.audio.src = ''; } catch (e) {} } // 断开流式下载
@@ -9857,7 +9890,9 @@ function lpodNudge(sec) {
 }
 async function lpodOpen(kind, lesson, slot, afterEl) {
   if (!lesson) return;
+  const request = requests.begin('lpod');
   const url = await lpodAvailable(kind, lesson);
+  if (!request.current()) return;
   if (!url) { toast('本课暂无播客音频'); return; }
   // 等清单期间可能已切走屏幕/课次，别再弹出来
   if (kind === 'word' && nbGrammarLessonNo() !== lesson) return;
@@ -9865,8 +9900,7 @@ async function lpodOpen(kind, lesson, slot, afterEl) {
   const key = kind + '-' + lesson;
   if (LPOD && LPOD.key === key) { lpodPlayToggle(); return; }
   if (LPOD) lpodStop(true);
-  podStopAudio();
-  $('pod-panel').hidden = true; // 与 AI 生成播客互斥，避免两路同时响
+  closePodcast(); // 与 AI 生成播客互斥，避免两路同时响
   stopPlay();
   const p = $('lpod');
   if (!p) { lpodStop(true); return; }
@@ -9892,26 +9926,21 @@ async function lpodOpen(kind, lesson, slot, afterEl) {
 }
 async function podGenerate() {
   if (!POD_SRC) return;
+  const source = POD_SRC;
   const est = POD_EST || await podEstimate();
+  if (source !== POD_SRC || $('pod-gen').disabled) return;
   if (est && !confirm(`${est.title}：${est.words} 个词\n预计 ${est.est_minutes} 分钟音频，合成成本约 ${est.est_yuan} 元；生成要跑十几分钟。\n\n生成期间可以关掉页面，回来接着看进度。\n\n确定开始？`)) return;
   $('pod-gen').disabled = true;
   POD_T0 = Date.now();
   podLogInit();
   try {
     const body = POD_SRC.kind === 'dir' ? { dir_id: POD_SRC.id } : { lesson_id: POD_SRC.id };
-    const r = await fetchAuth('/api/v1/podcast/jobs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!r.ok) {
-      const j = await r.json().catch(() => ({}));
-      throw new Error((j.error && j.error.message) || ('HTTP ' + r.status));
-    }
-    const job = await r.json();
+    const job = await api('/podcast/jobs', { method: 'POST', body: JSON.stringify(body) });
+    if (source !== POD_SRC) return;
     podLog(`已排队：${job.words} 词，预计 ${job.est_minutes} 分钟音频。可以关掉页面，回来接着看。`);
     await podWatch(job.id);
   } catch (e) {
+    if (source !== POD_SRC) return;
     podLog('失败：' + e.message);
     $('pod-state').textContent = '生成失败：' + e.message;
     $('pod-gen').disabled = false;
@@ -9921,17 +9950,23 @@ async function podGenerate() {
 // podWatch 轮询后台任务：阶段变化时追加一行，同阶段原地刷新数字（不刷屏）。
 // 任务在服务端跑，轮询断了也不影响生成——重新打开面板会接着显示进度。
 async function podWatch(jobId) {
+  const watch = requests.begin('podcast');
   let lastKey = '';
   for (;;) {
     let j;
-    try { j = await api('/podcast/jobs/' + jobId); } catch (e) { await podSleep(3000); continue; }
+    try { j = await pollRead('/podcast/jobs/' + jobId, watch.signal, 3000); }
+    catch (e) {
+      if (!watch.current()) return;
+      j = { status: 'error', error: e.message };
+    }
+    if (!watch.current()) return;
     const key = j.status + '|' + (j.status === 'writing' ? j.seg : '');
     const detail = j.status === 'writing' && j.segs ? ` ${j.seg}/${j.segs} 段`
       : (j.status === 'synthesizing' && j.rounds ? ` ${j.round}/${j.rounds} 轮` : '');
     podLog((j.stage || '处理中…') + detail, key === lastKey);
     lastKey = key;
     $('pod-state').textContent = '生成中 ' + podFmt(Date.now() - POD_T0) + ' · ' + (j.stage || '');
-    if (j.status === 'error') {
+    if (!['queued', 'writing', 'synthesizing', 'done'].includes(j.status)) {
       podLog('失败：' + (j.error || '未知错误'));
       $('pod-state').textContent = '生成失败';
       $('pod-gen').disabled = false;
@@ -9945,14 +9980,16 @@ async function podWatch(jobId) {
   try {
     const meta = await api(podSrcPath() + POD_SRC.id);
     await podSleep(400);
+    if (!watch.current()) return;
     $('pod-log').hidden = true;
     await podLoad(meta);
-    if (!$('pod-panel').hidden) podPlay(true);
+    if (watch.current() && !$('pod-panel').hidden) podPlay(true);
   } catch (e) {
+    if (!watch.current()) return;
     podLog('音频载入失败：' + e.message);
     $('pod-state').textContent = '生成完成，但音频载入失败：' + e.message;
   }
-  $('pod-gen').disabled = false;
+  if (watch.current()) $('pod-gen').disabled = false;
 }
 
 // ============ 学习足迹 ============
@@ -10028,16 +10065,23 @@ function stNoteActivity() { ST.lastAct = Date.now(); }
 ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev =>
   addEventListener(ev, stNoteActivity, { passive: true, capture: true }));
 
-// 播放状态取自所有调用过 play() 的媒体：audio 多数是 new Audio() 的分离元素，
-// 不在 DOM 里，querySelectorAll 看不到。
+// 分离播放器和 DOM 媒体共用同一事件流。暂停/结束前收取尾段，跳转不累计播放时长。
 const ST_MEDIA = new Set();
-const ST_MEDIA_POS = new Map(); // el -> { t, at } 上次检查时的播放进度与墙钟
-let ST_PLAYED_PENDING = 0;      // 尚未上报的真实播放秒数（后台节流/挂起后补记）
-const stNativePlay = HTMLMediaElement.prototype.play;
-HTMLMediaElement.prototype.play = function () {
-  ST_MEDIA.add(this);
-  return stNativePlay.apply(this, arguments);
-};
+const ST_MEDIA_POS = new Map();
+const playedByScreen = new Map();
+const pinging = new Set();
+function pendingSeconds(feature) { return playedByScreen.get(feature) || 0; }
+audioCoordinator.subscribe((el, type) => {
+  if (type === 'play' || type === 'seeked') {
+    if (el.paused || el.ended) return;
+    ST_MEDIA.add(el);
+    ST_MEDIA_POS.set(el, { t: el.currentTime, at: Date.now(), feature: CUR_SCREEN });
+  } else {
+    if (type !== 'seeking' && ST_MEDIA.has(el)) stHarvestPlayed(Date.now());
+    ST_MEDIA.delete(el);
+    ST_MEDIA_POS.delete(el);
+  }
+});
 function stMediaPlaying() {
   let live = false;
   for (const el of ST_MEDIA) {
@@ -10052,13 +10096,15 @@ function stHarvestPlayed(nowMs) {
     const t = el.currentTime || 0;
     const rate = el.playbackRate || 1;
     const rec = ST_MEDIA_POS.get(el);
-    ST_MEDIA_POS.set(el, { t, at: nowMs });
     if (!rec) continue;
+    ST_MEDIA_POS.set(el, { t, at: nowMs, feature: rec.feature });
     const dMedia = t - rec.t;
     const dWall = (nowMs - rec.at) / 1000;
     if (dMedia <= 0) continue; // 回拖/循环重开
     const played = dMedia / rate;
-    if (played <= dWall + 3) ST_PLAYED_PENDING += played; // 跳跃视为 seek，不记
+    if (played <= dWall + 3 && ST_SCREENS.has(rec.feature)) {
+      playedByScreen.set(rec.feature, pendingSeconds(rec.feature) + played);
+    }
   }
 }
 function stAllowed() {
@@ -10081,7 +10127,7 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   stHarvestPlayed(Date.now());
-  if (ST_PLAYED_PENDING >= 1 && TOKEN && ST_SCREENS.has(CUR_SCREEN)) {
+  if (pendingSeconds(CUR_SCREEN) >= 1 && TOKEN && ST_SCREENS.has(CUR_SCREEN)) {
     ST.lastPing = Date.now();
     stPing();
   }
@@ -10089,18 +10135,20 @@ document.addEventListener('visibilitychange', () => {
 
 async function stPing() {
   const feature = CUR_SCREEN;
-  if (!ST_SCREENS.has(feature)) return;
+  if (!ST_SCREENS.has(feature) || pinging.has(feature)) return;
+  pinging.add(feature);
   const mode = Date.now() - ST.lastAct < 120000 ? 'active' : 'listen';
-  const played = Math.max(0, Math.min(3600, Math.round(ST_PLAYED_PENDING)));
+  const played = Math.max(0, Math.min(3600, Math.round(pendingSeconds(feature))));
   ST.lastPing = Date.now();
   try {
     const j = await api('/study/ping', {
       method: 'POST',
       body: JSON.stringify({ feature: feature, mode: mode, played: played }),
     });
-    if (played > 0) ST_PLAYED_PENDING = Math.max(0, ST_PLAYED_PENDING - played);
+    if (played > 0) playedByScreen.set(feature, Math.max(0, pendingSeconds(feature) - played));
     stPingResult(j);
   } catch (e) { /* 计时失败不打扰学习 */ }
+  finally { pinging.delete(feature); }
 }
 
 function stPingResult(j) {
@@ -10679,40 +10727,25 @@ async function dictRegenExamples(it, box, btn) {
 
 function dictAudioKey(text, reading) { return 'dict:' + text + '|' + String(reading || ''); }
 
-async function dictAudioBlobURL(text, reading) {
+async function dictAudioBlobURL(text, reading, signal) {
   const key = dictAudioKey(text, reading);
   const hit = await idbGet(key);
   if (hit && hit.blob && hit.blob.size >= 1024) { idbTouch(key); return URL.createObjectURL(hit.blob); }
   let url = '/api/v1/dict/audio?text=' + encodeURIComponent(text);
   if (reading) url += '&reading=' + encodeURIComponent(reading);
-  const r = await fetchAuth(url);
+  const r = await fetchAuth(url, { signal });
   if (!r.ok) throw new Error(await audioErrMsg(r));
   const blob = await r.blob();
   idbPut(key, blob);
   return URL.createObjectURL(blob);
 }
 
-async function dictSpeak(text, reading, btn, retry) {
+function dictSpeak(text, reading, btn, retry) {
   if (!text) return;
-  try {
-    markBtnBusy(btn);
-    const url = await dictAudioBlobURL(text, reading);
-    wsStopAudio();
-    WS_AUDIO = new Audio(url);
-    const a = WS_AUDIO;
-    a.onended = () => restoreBtnIcon(btn);
-    a.onerror = () => { restoreBtnIcon(btn); toast('播放失败：音频解码错误'); };
-    await playUnlock(a);
-    setTimeout(() => {
-      if (!retry && WS_AUDIO === a && !a.paused && a.currentTime < 0.05) {
-        wsStopAudio(); idbDel(dictAudioKey(text, reading));
-        dictSpeak(text, reading, btn, true);
-      }
-    }, 800);
-  } catch (e) {
-    restoreBtnIcon(btn);
-    toast('发音失败：' + e.message);
-  }
+  return playWordAudio(btn, signal => dictAudioBlobURL(text, reading, signal), {
+    prefix: '发音失败：', cacheKey: dictAudioKey(text, reading),
+    retry: !retry && (() => dictSpeak(text, reading, btn, true)),
+  });
 }
 
 async function dictFallback(q, btn) {
@@ -11166,7 +11199,7 @@ $('lpod-rate').onchange = (e) => {
     }
   });
 }
-$('pod-close').onclick = () => { podStopAudio(); $('pod-panel').hidden = true; };
+$('pod-close').onclick = closePodcast;
 $('pod-gen').onclick = podGenerate;
 $('pod-play').onclick = () => { if (POD) podPlay(POD.audio.paused); };
 $('pod-rate').onchange = e => {
@@ -11357,7 +11390,7 @@ async function wsfLoad(resume) {
   const anchor = resume ? (WSF.lastSeg || wsfSegKey(oldItems[WSF.idx])) : '';
   WSF.lastSeg = '';
   try {
-    const r = await api('/notebooks/dir/' + dirId + '/feed');
+    const r = await api('/notebooks/dir/' + dirId + '/feed', requests.begin('word-feed'));
     if (WSF.dirId !== dirId || $('wsfeed').hidden) return; // 加载期间切走/关掉了
     const items = r.items || [];
     const same = resume && items.length === oldItems.length &&
@@ -11371,7 +11404,7 @@ async function wsfLoad(resume) {
     WSF.lastSeg = anchor;
     wsfRender(resume);
   } catch (e) {
-    if (WSF.dirId !== dirId || $('wsfeed').hidden) return;
+    if (e.name === 'AbortError' || WSF.dirId !== dirId || $('wsfeed').hidden) return;
     $('wsfeed-gate-sub').textContent = '加载失败：' + e.message;
     $('wsfeed-start').disabled = true;
     $('wsfeed-empty').hidden = false;
@@ -11610,6 +11643,7 @@ function wsfStart() {
 }
 
 function wsfClose() {
+  requests.cancel('word-feed');
   if ($('wsfeed').hidden) return;
   if (WSF.pollTimer) { clearTimeout(WSF.pollTimer); WSF.pollTimer = 0; }
   if (WSF.playTimer) { clearTimeout(WSF.playTimer); WSF.playTimer = 0; }
@@ -12320,7 +12354,7 @@ addEventListener('keydown', (e) => {
   }
 }, true);
 
-if (TOKEN) afterLogin(); else { $('userchip').textContent = '未登录'; go('login'); }
+
 // ===== 知识关联（骨架：搜索 + 出现于；AI 关系后续接入） =====
 let KN_SEQ = 0;
 let KN_LAST = '';
@@ -12398,29 +12432,39 @@ function knRenderResults(r, q) {
   });
 }
 
-async function knOpenLesson(id) {
+function knOpenLesson(id) { return openLessonView(id); }
+
+async function openLessonView(id, view) {
+  const req = requests.begin('open');
   try {
-    LESSON = await api('/lessons/' + id);
-    VIEW = 'material';
-    CUR_MAT = 0;
-    go('learn');
-    renderLearn();
+    const lesson = LESSON?.lesson.id === id && view && !HOME_DIRTY ? LESSON : await api('/lessons/' + id, req);
+    if (!req.current()) return;
+    LESSON = lesson;
+    CUR_MODE = view?.mode || CUR_MODE;
+    VIEW = view?.view || 'material';
+    CUR_MAT = view?.mat || 0;
+    if (!view) go('learn');
+    renderLessonView();
   } catch (e) {
+    if (!req.current()) return;
+    if (view && LESSON?.lesson.id !== id) go('home', { replace: true });
     toast('课次打开失败：' + e.message);
   }
 }
 
 async function knOpenNode(type, key, opts = {}) {
+  const request = requests.begin('knowledge');
   const box = $('kn-node');
   box.innerHTML = '<div class="card"><p class="hint">加载知识点…</p></div>';
   try {
-    const d = await api('/knowledge/node?type=' + encodeURIComponent(type) + '&key=' + encodeURIComponent(key));
+    const d = await api('/knowledge/node?type=' + encodeURIComponent(type) + '&key=' + encodeURIComponent(key), request);
     if (opts.push && KN_CURRENT) KN_STACK.push(KN_CURRENT);
     else if (!opts.back) KN_STACK = [];
     KN_CURRENT = { type: d.type, key: d.key };
     knRenderNode(d);
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (e) {
+    if (!request.current()) return;
     box.innerHTML = `<div class="card"><p class="err" style="display:block">加载失败：${esc(e.message)}</p></div>`;
   }
 }
@@ -12458,7 +12502,7 @@ function knPlayClip(url, btn) {
   knStopClip();
   markBtnBusy(btn);
   wsStopAudio();
-  const a = new Audio(url);
+  const a = audioCoordinator.create(url);
   KN_CLIP_AUDIO = a;
   KN_CLIP_BTN = btn;
   WS_AUDIO = a;
@@ -12719,8 +12763,9 @@ function vbookCardHTML(s, i) {
 
 async function vbookOpenFeed(epId, seq) {
   if (!epId) return;
+  const request = requests.begin('video-feed');
   try {
-    const d = await api('/videobooks/episodes/' + encodeURIComponent(epId) + '/sentences');
+    const d = await api('/videobooks/episodes/' + encodeURIComponent(epId) + '/sentences', request);
     VBOOK.ep = d.episode;
     VBOOK.items = d.items || [];
     VBOOK.cur = -1;
@@ -12767,12 +12812,13 @@ async function vbookOpenFeed(epId, seq) {
     let target = seq || parseInt(localStorage.getItem('ts_vb_' + epId) || '0', 10) || 1;
     target = Math.min(Math.max(1, target), VBOOK.items.length);
     requestAnimationFrame(() => {
+      if (!request.current()) return;
       const card = sc.querySelector('.vbcard[data-seq="' + target + '"]');
       if (card) card.scrollIntoView();
       vbookActivate(target - 1);
     });
   } catch (e) {
-    toast('影视本加载失败：' + e.message);
+    if (request.current()) toast('影视本加载失败：' + e.message);
   }
 }
 
@@ -12887,6 +12933,7 @@ function vbookActivate(i) {
 }
 
 function vbookHideFeed() {
+  requests.cancel('video-feed');
   VBOOK.pausedByWsd = false;
   vbookStopTween();
   VBOOK.drag = null;
@@ -13596,11 +13643,13 @@ function pbLoadShelf() {
   // 书架请求和离开阅读器时的保存并行，避免旧书架覆盖刚保存的进度。
   const leaving = PB_BOOK;
   const saving = leaving && PB_SAVING.has(leaving.id);
-  return api('/picturebooks').then(r => {
+  const request = requests.begin('shelf');
+  return api('/picturebooks', request).then(r => {
     PB_BOOKS = r.books || [];
     if (saving && !leaving.saveFailed && !PB_SAVING.has(leaving.id)) pbUpdateShelfProgress(leaving);
     pbRenderShelf();
   }).catch(e => {
+    if (!request.current()) return;
     if (PB_BOOKS.length) { toast('书架刷新失败，仍显示上次内容'); return; }
     $('pb-grid').innerHTML = '<div class="pb-empty">加载失败：' + esc(e.message) + '</div>';
   });
@@ -13637,8 +13686,9 @@ function pbRenderShelf() {
   }).join('');
 }
 
-function pbOpen(id) {
-  api('/picturebooks/' + encodeURIComponent(id)).then(d => {
+function pbOpen(id, view) {
+  const request = requests.begin('open');
+  return api('/picturebooks/' + encodeURIComponent(id), request).then(d => {
     PB_BOOK = d.book;
     $('pb-retry').hidden = true;
     PB_PAGES = d.pages || [];
@@ -13646,7 +13696,7 @@ function pbOpen(id) {
     PB_HINT = false;
     pbHidePop();
     pbStopStory();
-    go('pb-reader');
+    if (!view) go('pb-reader');
     $('pb-title').textContent = PB_BOOK.title;
     $('pb-sub').textContent = PB_BOOK.page_count + ' 页 · ' + (PB_BOOK.has_translation ? '可切中文页' : '日文原版');
     $('pb-zh').style.display = PB_BOOK.has_translation ? 'inline-flex' : 'none';
@@ -13654,10 +13704,16 @@ function pbOpen(id) {
     $('pb-zh').textContent = '中';
     $('pb-hint').classList.remove('on');
     const start = (PB_BOOK.last_page > 0 && !PB_BOOK.finished) ? Math.min(PB_BOOK.last_page, PB_PAGES.length) : 1;
-    PB_PAGEIDX = Math.max(0, start - 1);
+    PB_PAGEIDX = Math.max(0, Math.min(view?.page ?? start - 1, PB_PAGES.length - 1));
+    if (view?.zh) pbToggleZh();
+    if (view?.hint) pbToggleHint();
     pbRenderPage();
     pbInitAudio();
-  }).catch(e => toast('打开失败：' + e.message));
+  }).catch(e => {
+    if (!request.current()) return;
+    if (view) go('picturebook', { replace: true });
+    toast('打开失败：' + e.message);
+  });
 }
 
 function pbRenderPage() {
@@ -13675,6 +13731,7 @@ function pbRenderPage() {
   $('pb-prev').disabled = PB_PAGEIDX <= 0;
   $('pb-next').disabled = PB_PAGEIDX >= PB_PAGES.length - 1;
   if (PB_PAGES[PB_PAGEIDX + 1]) { const im = new Image(); im.src = PB_PAGES[PB_PAGEIDX + 1].image_url; }
+  screens.save('pb-reader');
   pbScheduleSave();
 }
 
@@ -13749,6 +13806,7 @@ function pbToggleZh() {
 
 function pbToggleHint() {
   PB_HINT = !PB_HINT;
+  screens.save('pb-reader');
   $('pb-hint').classList.toggle('on', PB_HINT);
   $('pb-hots').classList.toggle('show', PB_HINT);
 }
@@ -13817,7 +13875,7 @@ function pbHidePop() {
 function pbInitAudio() {
   pbStopStory();
   if (!PB_BOOK || !PB_BOOK.audio_url) { pbAudioUI(); return; }
-  const a = new Audio(PB_BOOK.audio_url);
+  const a = audioCoordinator.create(PB_BOOK.audio_url);
   a.preload = 'metadata';
   a.playbackRate = PB_SPEED;
   a.addEventListener('timeupdate', pbAudioUI);
@@ -13955,3 +14013,96 @@ addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') { e.preventDefault(); pbNext(); }
   else if (e.code === 'Space') { e.preventDefault(); pbToggleStory(); }
 });
+
+// 页面只注册自身拥有的资源和恢复参数。共享浮层与短音频在统一的离开钩子中回收。
+screens.register('*', { leave() {
+  stopPlay();
+  clipStopAll();
+  audioCoordinator.stop();
+  wsStopAudio();
+  closePodcast();
+  if (LPOD) lpodClose();
+  wsdClose(true);
+  if (ORAL.cfg) oralClose();
+  if (!$('wsfeed').hidden) wsfClose();
+  if (!$('vbfeed').hidden) vbookHideFeed();
+} });
+screens.register('home', { restore() {
+  if (HOME_DIRTY) return loadHome();
+  checkActiveTask();
+} });
+screens.register('gen', {
+  snapshot: () => ({ task: getActiveTask()?.task_id }),
+  restore(p) {
+    if (p.task && p.task === getActiveTask()?.task_id) return resumeActiveGen();
+  },
+});
+screens.register('learn', {
+  snapshot: () => ({ id: LESSON?.lesson.id, view: VIEW, mat: CUR_MAT, mode: CUR_MODE }),
+  restore: p => p.id && openLessonView(p.id, p),
+});
+screens.register('notebook', {
+  enter: () => nbHeadReset(),
+  leave(next) {
+    closeNbPicker();
+    if (PIP_SRC === 'nb') pipClose(false);
+    if (PL && (next === 'dict' || next === 'aiask')) {
+      if (!PL.paused) nbPlayPause();
+      // 切走时正在取源的条目需在继续时重新取，不能重播上一条。
+      if (PL.loading) { PL.loading = false; PL.gapPending = true; }
+    } else nbPlayStop();
+  },
+  snapshot: () => ({ id: NB_CUR, dir: NB_CURDIR, shared: NB_SHARE?.id }),
+  restore(p) {
+    if (p.id === NB_CUR && p.shared === NB_SHARE?.id && p.dir === NB_CURDIR && NB_WORDS[p.dir]) return;
+    if (p.shared) return nbOpenShare(p.shared, p);
+    return goNotebook(p);
+  },
+});
+screens.register('grammar', {
+  snapshot: () => ({ book: GRAM_BOOK, no: GRAM?.lesson_no, listY: GRAM_LIST_Y }),
+  restore(p) {
+    if (p.book && p.book !== GRAM_BOOK) {
+      GRAM_BOOK = p.book;
+      GRAM_LESSONS = null;
+      renderGraBooks();
+    }
+    GRAM_LIST_Y = p.listY || 0;
+    if (p.no) {
+      if (GRAM?.lesson_no !== p.no) return openGrammarLesson(p.no, true);
+    } else return goGrammar(true);
+  },
+});
+screens.register('recite', {
+  snapshot: () => ({ tab: REC_TAB }),
+  restore(p) {
+    if (p.tab) setRecTab(p.tab);
+    if (!REC_LIST.length || !LIS_LIST.length) return goRecite(true);
+  },
+});
+screens.register('recite-play', {
+  leave: recLeave,
+  snapshot: () => ({ id: REC?.lesson.id, lineNo: recLine()?.line_no, mode: REC_MODE }),
+  restore(p) {
+    if (p.id && REC?.lesson.id !== p.id) return openRec(p.id, { ...p, restoring: true });
+    if (!REC) return;
+    const i = REC.lines.findIndex(l => l.line_no === p.lineNo);
+    if (i >= 0) REC_IDX = i;
+    setRecMode(p.mode || REC_MODE);
+  },
+});
+screens.register('listen-play', {
+  leave: lisLeave,
+  snapshot: () => ({ id: LIS?.lesson.id }),
+  restore: p => p.id && LIS?.lesson.id !== p.id && openListen(p.id, true),
+});
+screens.register('train', { leave: trainLeave });
+screens.register('picturebook', { load: pbLoadShelf });
+screens.register('pb-reader', {
+  leave: pbLeaveReader,
+  snapshot: () => ({ id: PB_BOOK?.id, page: PB_PAGEIDX, zh: PB_ZH, hint: PB_HINT }),
+  restore: p => p.id && pbOpen(p.id, p),
+});
+screens.register('knowledge', { leave: knStopClip });
+
+if (TOKEN) afterLogin(); else { $('userchip').textContent = '未登录'; go('login'); }

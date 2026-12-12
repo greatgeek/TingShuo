@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
-	"github.com/greatgeek/TingShuo/backend/internal/generate"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
+	"github.com/greatgeek/TingShuo/backend/internal/jatext"
 	"github.com/greatgeek/TingShuo/backend/pkg/storage"
 	"github.com/greatgeek/TingShuo/backend/pkg/ttsclient"
 )
@@ -81,7 +81,7 @@ const (
 
 // rubyTokensFor 用站内同一套分词读音合成整句；无读音词元用字面。
 func rubyTokensFor(text string) []ttsclient.RubyToken {
-	pairs := generate.BuildRubyTokens(text)
+	pairs := jatext.BuildRubyTokens(text)
 	out := make([]ttsclient.RubyToken, 0, len(pairs))
 	for _, p := range pairs {
 		if len(p) < 2 {

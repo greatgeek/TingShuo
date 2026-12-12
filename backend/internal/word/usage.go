@@ -83,6 +83,10 @@ func (h *Handler) Usage(w http.ResponseWriter, r *http.Request) {
 		items = append(items, it)
 	}
 
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"word_id": wordID,
 		"surface": surface,

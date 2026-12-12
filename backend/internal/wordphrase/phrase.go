@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/greatgeek/TingShuo/backend/internal/generate"
+	"github.com/greatgeek/TingShuo/backend/internal/jatext"
 	"github.com/greatgeek/TingShuo/backend/pkg/llmclient"
 )
 
@@ -264,7 +264,7 @@ func normalizeWith(w WordInfo, in []llmPhrase, existing []string, target int) ([
 			problems = append(problems, fmt.Sprintf("未包含词干 %s：%s", w.Surface, text))
 			continue
 		}
-		if !generate.IsJapaneseWord(text) {
+		if !jatext.IsJapaneseWord(text) {
 			problems = append(problems, fmt.Sprintf("非日语词形：%s", text))
 			continue
 		}
@@ -308,7 +308,7 @@ func phraseRuby(w WordInfo, text, llmReading string) ([][]any, string, bool) {
 		}
 		return [][]any{{text, nil}}, llmKana, true
 	}
-	toks := generate.BuildRubyTokens(text)
+	toks := jatext.BuildRubyTokens(text)
 	if w.Surface != "" && isKanaReading(w.Reading) {
 		toks = overrideHeadword(toks, w.Surface, w.Reading)
 	}

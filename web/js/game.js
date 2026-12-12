@@ -44,34 +44,112 @@ function gamePrevBest(game, diff) {
 }
 
 async function gameGo(dirId) {
-  try { stopPlay(); } catch (e) {}
-  try { clipStopAll(); } catch (e) {}
-  try { nbPlayStop(); } catch (e) {}
   GAME.dir = dirId || GAME.dir || localStorage.getItem('ts_nb_dir') || '';
-  go('game');
+  return go('game');
+}
+
+screens.register('game', {
+  snapshot: () => ({ dir: GAME.dir }),
+  load: gameEnter,
+  restore(view) {
+    GAME.dir = view.dir || GAME.dir;
+    return gameEnter();
+  },
+  leave() {
+    gameClose();
+    $('game-dir-mask').style.display = 'none';
+    audioCoordinator.release(GAME.recAudioURL);
+    GAME.recAudioURL = GAME.recAudioLesson = '';
+  },
+});
+
+async function gameEnter() {
   if (!GAME.dir) {
     await gameOpenDirs(true);
-    if (!GAME.dir) return;
+    if (!GAME.dir || CUR_SCREEN !== 'game') return;
   }
   await gameLoadStage();
 }
 
+const gameState = $('game-state');
+const gameMask = $('game-dir-mask');
+const gameSearch = $('game-dir-q');
+function gameResetStage(title) {
+  GAME.stage = null;
+  $('game-stat').textContent = '—';
+  $('game-stage-name').textContent = title;
+  $('game-stage-meta').textContent = '点击选择目录';
+  $('game-today').textContent = '';
+  $('game-cards').replaceChildren();
+  $('game-weak-card').hidden = $('game-week-card').hidden = true;
+}
+async function gameOpenDirs(auto) {
+  const request = requests.begin('game-dir');
+  const box = auto ? gameState : $('game-dir-list');
+  if (auto) gameResetStage('选择生词目录');
+  else {
+    if (!GAME.dir) listState(gameState, '请选择训练目录', '选择目录', () => gameOpenDirs(false));
+    gameMask.style.display = 'flex';
+    gameSearch.value = '';
+    gameSearch.disabled = true;
+  }
+  listState(box, '正在加载训练目录…');
+  let result;
+  try { result = await api('/game/dirs', request); }
+  catch {
+    if (!request.current()) return;
+    if (!auto && GAME.dirs?.length) {
+      gameSearch.disabled = false;
+      gameRenderDirs('');
+      toast('目录刷新失败，仍显示上次结果');
+      return;
+    }
+    listState(box, '训练目录加载失败', '重试', () => auto ? gameGo() : gameOpenDirs(false));
+    return;
+  }
+  if (!request.current()) return;
+  GAME.dirs = result.items || [];
+  if (!GAME.dirs.length) {
+    listState(box, '还没有可选的关卡，请先在生词本中准备有词的目录。', '去生词本', () => {
+      gameMask.style.display = 'none';
+      goNotebook();
+    });
+    return;
+  }
+  if (auto) {
+    // gameGo 选好默认目录后会加载一次关卡。
+    GAME.dir = (GAME.dirs.find(d => d.word_count >= 10) || GAME.dirs[0]).dir_id;
+  } else {
+    gameSearch.disabled = false;
+    gameRenderDirs('');
+  }
+}
 async function gameLoadStage() {
-  const box = $('game-cards');
-  box.innerHTML = '<div class="card"><p class="hint">加载训练关卡…</p></div>';
-  try {
-    const s = await api('/game/stage?dir_id=' + encodeURIComponent(GAME.dir));
-    GAME.stage = s;
-    localStorage.setItem('ts_game_dir', GAME.dir);
-    gameRenderStage();
-  } catch (e) {
-    GAME.stage = null;
-    $('game-stat').textContent = '—';
-    $('game-stage-name').textContent = '选择生词目录';
-    $('game-stage-meta').textContent = '还没有可训练的目录';
-    $('game-today').textContent = '今日委托：先选一个关卡';
-    box.innerHTML = '<div class="card"><p class="hint">先生成一个生词目录，或点下面选择已有目录。</p><button class="btn ghost" id="game-open-dirs" type="button">选择关卡</button></div>';
-    $('game-open-dirs').onclick = () => gameOpenDirs(false);
+  const request = requests.begin('game-stage');
+  requests.cancel('game-start');
+  if (GAME.round && $('game-mask').hidden) gameClose();
+  const dir = GAME.dir;
+  if (GAME.stage?.dir_id !== dir) gameResetStage('训练关卡');
+  listState(gameState, '正在加载训练关卡…');
+  let stage;
+  try { stage = await api('/game/stage?dir_id=' + encodeURIComponent(dir), request); }
+  catch {
+    if (request.current()) listState(gameState, '训练关卡加载失败，可重试或点上方「换关」。', '重试', gameLoadStage);
+    return;
+  }
+  if (!request.current() || dir !== GAME.dir) return;
+  GAME.stage = stage;
+  screens.save('game');
+  localStorage.setItem('ts_game_dir', dir);
+  listState(gameState);
+  gameRenderStage();
+  if (!stage.word_count) {
+    // 关联课次即使没有生词，也可能有语法拼句或课文背诵。
+    if (!stage.recitation && !stage.bonus && !(stage.book && stage.lesson_no)) {
+      $('game-cards').replaceChildren();
+      $('game-today').textContent = '';
+    }
+    listState(gameState, '本关暂无生词，换个目录练习听辨和拼写。', '选择目录', () => gameOpenDirs(false));
   }
 }
 
@@ -92,7 +170,7 @@ async function gameRefreshHome() {
   if (!dir) return;
   try {
     const s = await api('/game/stage?dir_id=' + encodeURIComponent(dir));
-    gameHomeDesc(s);
+    if (!GAME.dir || GAME.dir === dir) gameHomeDesc(s);
   } catch (e) {}
 }
 
@@ -177,30 +255,6 @@ function gameRenderWeak() {
     `<div class="game-barline"><span class="lbl">${esc(x.tag)}</span><span class="track"><i style="width:${Math.round(x.n / max * 100)}%"></i></span><span class="num">${x.n}</span></div>`).join('');
 }
 
-async function gameOpenDirs(auto) {
-  $('game-dir-mask').style.display = 'flex';
-  $('game-dir-q').value = '';
-  const list = $('game-dir-list');
-  list.innerHTML = '<p class="hint">加载目录…</p>';
-  if (!GAME.dirs) {
-    try {
-      const r = await api('/game/dirs');
-      GAME.dirs = r.items || [];
-    } catch (e) {
-      list.innerHTML = '<p class="hint">加载失败：' + esc(e.message) + '</p>';
-      return;
-    }
-  }
-  if (auto && !GAME.dir && GAME.dirs.length) {
-    const first = GAME.dirs.find(x => x.word_count >= 10) || GAME.dirs[0];
-    GAME.dir = first.dir_id;
-    $('game-dir-mask').style.display = 'none';
-    await gameLoadStage();
-    return;
-  }
-  gameRenderDirs('');
-}
-
 function gameRenderDirs(q) {
   const list = $('game-dir-list');
   const key = String(q || '').toLowerCase();
@@ -236,6 +290,7 @@ function gameOpenMask() {
 }
 
 function gameClose() {
+  requests.cancel('game-start');
   const r = GAME.round;
   gameStopReciteAudio();
   gameRecRelease();
@@ -261,6 +316,7 @@ async function gameStart(game, opts = {}) {
   try { wsStopAudio(); } catch (e) {}
   if (!GAME.dir) { await gameOpenDirs(true); return; }
   const diff = gameDiffOf(game);
+  const load = requests.begin('game-start');
   let qs = [];
   let recLessonID = opts.lessonID || '';
   if (opts.revenge) {
@@ -268,6 +324,7 @@ async function gameStart(game, opts = {}) {
   } else {
     try {
       const r = await api('/game/questions', {
+        signal: load.signal,
         method: 'POST',
         body: JSON.stringify({ dir_id: GAME.dir, game, difficulty: diff }),
       });
@@ -275,7 +332,7 @@ async function gameStart(game, opts = {}) {
       if (r.difficulty) GAME.diff[game] = r.difficulty;
       if (r.lesson_id) recLessonID = r.lesson_id;
     } catch (e) {
-      toast(e.message || '出题失败');
+      if (load.current()) toast(e.message || '出题失败');
       return;
     }
   }
@@ -297,12 +354,14 @@ async function gameStart(game, opts = {}) {
   };
   if (game === 'recite' && recLessonID) {
     try {
-      await gameReciteAudioFetch(recLessonID);
+      await gameReciteAudioFetch(recLessonID, load.signal);
     } catch (e) {
+      if (!load.current()) return;
       GAME.recAudioURL = '';
       GAME.recAudioLesson = '';
     }
   }
+  if (!load.current()) return;
   gameOpenMask();
   gameRenderQuestion();
   gameStartTimer();
@@ -407,6 +466,7 @@ function gameRenderQuestion() {
   const r = GAME.round;
   if (!r) return;
   if (r.i >= r.questions.length) { gameFinish(false); return; }
+  gameStopReciteAudio();
   r.answered = false;
   r.paused = false;
   gameRecRelease();
@@ -443,32 +503,15 @@ function gameBindSpeaker(q, isClip) {
   const r = GAME.round;
   const spk = $('g-speaker');
   const rep = $('g-replay');
-  const rr = GAME.round;
-  const qi = rr ? rr.i : -1;
   const play = async () => {
+    if (r !== GAME.round || r.paused || r.finishing || r.questions[r.i] !== q) return;
+    gameStopReciteAudio();
+    const signal = audioCoordinator.begin();
     spk.classList.add('playing');
     try {
-      if (isClip) {
-        if (!GAME.round || GAME.round !== rr || rr.i !== qi) return;
-        if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
-        const a = new Audio(q.audio_url);
-        GAME.audio = a;
-        a.onended = () => spk.classList.remove('playing');
-        a.onerror = () => spk.classList.remove('playing');
-        await playUnlock(a);
-      } else {
-        const url = await wordAudioBlobURL(q.word_id, q.reading);
-        if (!GAME.round || GAME.round !== rr || rr.i !== qi) return;
-        if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
-        const a = new Audio(url);
-        GAME.audio = a;
-        a.onended = () => spk.classList.remove('playing');
-        a.onerror = () => spk.classList.remove('playing');
-        await playUnlock(a);
-      }
-    } catch (e) {
-      spk.classList.remove('playing');
-    }
+      await audioCoordinator.play(signal, () => isClip ? q.audio_url : wordAudioBlobURL(q.word_id, q.reading, false, signal),
+        { start: playUnlock, ready: a => { GAME.audio = a; } });
+    } catch {} finally { if (!signal.aborted) spk.classList.remove('playing'); }
   };
   spk.onclick = play;
   if (rep) {
@@ -526,7 +569,9 @@ function gameListenAnswer(idx) {
     gameFeedback('听对了', true);
   } else {
     gameFeedback(q.tag ? q.tag + '没听出来' : '没听出来', false);
-    setTimeout(() => { try { gameBindSpeaker(q, false); } catch (e) {} }, 300);
+    r.qTimer = setTimeout(() => {
+      if (GAME.round === r && !r.paused && r.questions[r.i] === q) gameBindSpeaker(q, false);
+    }, 300);
   }
   gameShowNext();
 }
@@ -749,17 +794,11 @@ function gameCheckSentence() {
 
 function gameShowSentenceAnswer(q, correct) {
   const area = $('game-stagearea');
-  const rr = GAME.round;
-  const qi = rr ? rr.i : -1;
   area.innerHTML = `<div class="game-answer">${rubyHTML(q.ruby) || esc(q.text)}<div class="zh">${esc(q.translation || '')}</div></div>`;
   gameFeedback(correct ? '排对了' : '看一遍原句：' + (q.pattern || ''), correct);
-  sayBlobURL(q.text, undefined, q.ruby).then(url => {
-    if (!GAME.round || GAME.round !== rr || rr.i !== qi) return;
-    if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
-    const a = new Audio(url);
-    GAME.audio = a;
-    playUnlock(a).catch(() => {});
-  }).catch(() => {});
+  gameStopReciteAudio();
+  audioCoordinator.play(audioCoordinator.begin(), signal => sayBlobURL(q.text, undefined, q.ruby, signal),
+    { start: playUnlock, ready: a => { GAME.audio = a; } }).catch(() => {});
 }
 
 // 原声听力
@@ -800,11 +839,12 @@ function gameClipAnswer(btn) {
 const GREC = { stream: null, rec: null, chunks: [], timer: 0, tick: 0, t0: 0 };
 
 function gameRecRelease() {
+  requests.cancel('game-mic');
   clearTimeout(GREC.timer); GREC.timer = 0;
   clearInterval(GREC.tick); GREC.tick = 0;
   const rec = GREC.rec;
   GREC.rec = null;
-  if (rec && rec.state !== 'inactive') {
+  if (rec) {
     rec.onstop = null;
     try { rec.stop(); } catch (e) {}
   }
@@ -816,11 +856,13 @@ function gameRecRelease() {
   if (mic) { mic.classList.remove('on'); mic.disabled = false; }
 }
 
-async function gameReciteAudioFetch(lessonID) {
+async function gameReciteAudioFetch(lessonID, signal) {
   if (GAME.recAudioLesson === lessonID && GAME.recAudioURL) return GAME.recAudioURL;
-  const r = await fetchAuth('/api/v1/recitation/lessons/' + lessonID + '/audio');
+  const r = await fetchAuth('/api/v1/recitation/lessons/' + lessonID + '/audio', { signal });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const blob = await r.blob();
+  signal.throwIfAborted();
+  if (GAME.recAudioURL) URL.revokeObjectURL(GAME.recAudioURL);
   GAME.recAudioURL = URL.createObjectURL(blob);
   GAME.recAudioLesson = lessonID;
   return GAME.recAudioURL;
@@ -829,27 +871,27 @@ async function gameReciteAudioFetch(lessonID) {
 let RECITE_RAF = 0;
 
 function gameStopReciteAudio() {
+  audioCoordinator.stop();
+  $('g-speaker')?.classList.remove('playing');
   if (RECITE_RAF) { cancelAnimationFrame(RECITE_RAF); RECITE_RAF = 0; }
-  if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
+  if (GAME.audio) { GAME.audio.pause(); GAME.audio = null; }
 }
 
 async function gamePlayRecite(q) {
   const r = GAME.round;
   const spk = $('g-speaker');
   if (!r) return;
-  const qi = r.i;
   gameStopReciteAudio();
   if (!GAME.recAudioURL || GAME.recAudioLesson !== r.lessonID) {
     // 原声拿不到时用同句注音合成音兜底，保证背诵关可玩
     try {
-      const url = await sayBlobURL(q.text, undefined, q.ruby);
-      if (!GAME.round || GAME.round !== r || r.i !== qi) return;
-      if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
-      const a = new Audio(url);
-      GAME.audio = a;
-      a.onended = () => { if (spk) spk.classList.remove('playing'); };
-      if (spk) spk.classList.add('playing');
-      await playUnlock(a);
+      const signal = audioCoordinator.begin();
+      await audioCoordinator.play(signal, () => sayBlobURL(q.text, undefined, q.ruby, signal), {
+        start: playUnlock,
+        ready(a) { GAME.audio = a; if (spk) spk.classList.add('playing'); },
+      });
+      if (spk) spk.classList.remove('playing');
+      if (signal.aborted) return;
       if (!GAME.reciteTtsNotice) { GAME.reciteTtsNotice = true; toast('课文原声暂时不可用，先用合成音'); }
     } catch (e) {
       if (spk) spk.classList.remove('playing');
@@ -858,7 +900,7 @@ async function gamePlayRecite(q) {
   }
   try {
     if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
-    const a = new Audio(GAME.recAudioURL);
+    const a = audioCoordinator.create(GAME.recAudioURL);
     GAME.audio = a;
     const start = Math.max(0, (q.start_ms || 0) / 1000);
     const end = Math.max(start + 0.3, (q.end_ms || 0) / 1000);
@@ -936,9 +978,10 @@ function gameRenderRecite(q) {
 }
 
 async function gameRecStart(q) {
+  const micRequest = requests.begin('game-mic');
   const st = $('g-rec-state');
   const mic = $('g-mic');
-  if (GAME.audio) { try { GAME.audio.pause(); } catch (e) {} }
+  gameStopReciteAudio();
   const spk = $('g-speaker');
   if (spk) spk.classList.remove('playing');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
@@ -947,6 +990,7 @@ async function gameRecStart(q) {
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    if (!micRequest.current()) { stream.getTracks().forEach(t => t.stop()); return; }
     GREC.stream = stream;
     const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
     const mime = types.find(m => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
@@ -954,7 +998,7 @@ async function gameRecStart(q) {
     GREC.rec = rec;
     GREC.chunks = [];
     rec.ondataavailable = e => { if (e.data && e.data.size) GREC.chunks.push(e.data); };
-    rec.onstop = () => gameRecFinish(q);
+    rec.onstop = () => { if (micRequest.current()) gameRecFinish(q); };
     rec.start(250);
     GREC.t0 = Date.now();
     if (mic) mic.classList.add('on');
@@ -966,6 +1010,7 @@ async function gameRecStart(q) {
     }, 200);
     GREC.timer = setTimeout(() => gameRecStop(), 15000);
   } catch (e) {
+    if (!micRequest.current()) return;
     if (st) {
       const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
       st.textContent = denied ? '麦克风权限被拒绝：允许后重试，或点「会背了」自评。' : '录音启动失败：' + ((e && e.message) || '请稍后再试');
@@ -988,6 +1033,7 @@ function gameRecStop() {
 }
 
 async function gameRecFinish(q) {
+  const request = requests.begin('game-mic');
   const rec = GREC.rec;
   GREC.rec = null;
   if (GREC.stream) {
@@ -1005,8 +1051,9 @@ async function gameRecFinish(q) {
   }
   try {
     const wav = await oralWav(new Blob(chunks, { type: (rec && rec.mimeType) || 'audio/webm' }));
-    const r = await fetchAuth('/api/v1/speech/recognize', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+    const r = await fetchAuth('/api/v1/speech/recognize', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav, signal: request.signal });
     const b = await r.json().catch(() => ({}));
+    if (!request.current()) return;
     if (!r.ok) throw new Error((b && b.error && b.error.message) || ('HTTP ' + r.status));
     const text = String(b.text || '').trim();
     if (!text) {
@@ -1016,7 +1063,7 @@ async function gameRecFinish(q) {
     if (st) st.textContent = '识别完成';
     gameReciteJudge(q, text);
   } catch (e) {
-    if (st) st.textContent = '识别失败：' + ((e && e.message) || '请稍后再试');
+    if (request.current() && st) st.textContent = '识别失败：' + ((e && e.message) || '请稍后再试');
   }
 }
 
@@ -1158,19 +1205,16 @@ async function gameFinish(byTime) {
   let server = null;
   if (total > 0) {
     try {
-      server = await api('/game/result', {
-        method: 'POST',
-        body: JSON.stringify({
-          dir_id: GAME.dir, game: r.revenge ? 'revenge' : r.game,
-          difficulty: r.diff, timed: r.timed, timed_out: !!byTime && total < r.questions.length, max_combo: r.maxCombo,
-          details: r.results.map(x => ({ correct: x.correct, tag: x.tag, ms: x.ms, word_id: x.word_id, self: !!x.self })),
-        }),
+      server = await postResult(r, '/game/result', {
+        dir_id: GAME.dir, game: r.revenge ? 'revenge' : r.game,
+        difficulty: r.diff, timed: r.timed, timed_out: !!byTime && total < r.questions.length, max_combo: r.maxCombo,
+        details: r.results.map(x => ({ correct: x.correct, tag: x.tag, ms: x.ms, word_id: x.word_id, self: !!x.self })),
       });
     } catch (e) {
-      toast('成绩保存失败：' + (e.message || ''));
+      if (GAME.round === r) toast('成绩保存失败：' + (e.message || ''));
     }
   }
-  gameRenderResult({ total, correct, avg, server, byTime });
+  if (GAME.round === r) gameRenderResult({ total, correct, avg, server, byTime });
 }
 
 function gameRenderResult({ total, correct, avg, server, byTime }) {

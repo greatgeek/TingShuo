@@ -16,8 +16,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
-	"github.com/greatgeek/TingShuo/backend/internal/generate"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
+	"github.com/greatgeek/TingShuo/backend/internal/jatext"
 	"github.com/greatgeek/TingShuo/backend/pkg/llmclient"
 	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -164,7 +164,7 @@ func (h *Handler) enrichOne(ctx context.Context, pool *pgxpool.Pool, linkID, sur
 	if err != nil || validPatternSent(s, tail) != nil {
 		return false
 	}
-	ruby, _ := json.Marshal(generate.BuildRubyTokens(s.Text))
+	ruby, _ := json.Marshal(jatext.BuildRubyTokens(s.Text))
 	var sort int
 	_ = pool.QueryRow(ctx,
 		`SELECT COALESCE(MAX(sort_order), -1) + 1 FROM notebook_sentence WHERE notebook_word_id = $1`,

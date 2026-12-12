@@ -6,8 +6,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,10 +49,10 @@ func run() error {
 	switch cmd {
 	case "up":
 		return migrateUp(dsn)
-	case "status":
-		return status(dsn)
+	case "status", "check":
+		return status(dsn, cmd == "check")
 	default:
-		return fmt.Errorf("未知子命令 %q（可用：up, status）", cmd)
+		return fmt.Errorf("未知子命令 %q（可用：up, status, check）", cmd)
 	}
 }
 
@@ -76,6 +78,10 @@ func migrateUp(dsn string) error {
 	defer conn.Close(context.Background())
 	ctx := context.Background()
 
+	// 串行化并发发布。连接关闭时释放会话锁。
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(18251016)"); err != nil {
+		return err
+	}
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    BIGINT PRIMARY KEY,
 		applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
@@ -96,15 +102,12 @@ func migrateUp(dsn string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("→ 应用 %s ...\n", filepath.Base(m.path))
-		// pgx 无参数 Exec 走 simple protocol，支持文件内多语句（迁移文件自带 BEGIN/COMMIT）
-		if _, err := conn.Exec(ctx, string(sqlBytes)); err != nil {
+		slog.Info("migration start", "version", m.version, "name", m.name)
+		if err := apply(ctx, conn, m.version, string(sqlBytes)); err != nil {
+			slog.Error("migration failed", "version", m.version, "error", err)
 			return fmt.Errorf("迁移 %s 失败: %w", m.name, err)
 		}
-		if _, err := conn.Exec(ctx,
-			`INSERT INTO schema_migrations(version) VALUES ($1)`, m.version); err != nil {
-			return fmt.Errorf("记录版本 %d: %w", m.version, err)
-		}
+		slog.Info("migration committed", "version", m.version)
 		n++
 	}
 	if n == 0 {
@@ -115,7 +118,7 @@ func migrateUp(dsn string) error {
 	return nil
 }
 
-func status(dsn string) error {
+func status(dsn string, check bool) error {
 	files, err := migrationFiles()
 	if err != nil {
 		return err
@@ -130,12 +133,24 @@ func status(dsn string) error {
 	if err != nil {
 		return err
 	}
+	pending := 0
 	for _, m := range files {
 		mark := "  [ ] 待应用"
 		if applied[m.version] {
 			mark = "  [x] 已应用"
+			delete(applied, m.version)
+		} else {
+			pending++
 		}
-		fmt.Printf("%s %s%s\n", mark, m.name, filepath.Ext(""))
+		if !check {
+			fmt.Printf("%s %s\n", mark, m.name)
+		}
+	}
+	if check {
+		slog.Info("release schema check", "files", len(files), "pending", pending, "unknown", len(applied))
+		if len(files) == 0 || pending != 0 || len(applied) != 0 {
+			return fmt.Errorf("迁移登记与当前版本不一致")
+		}
 	}
 	return nil
 }
@@ -163,6 +178,11 @@ func migrationFiles() ([]migration, error) {
 		files = append(files, migration{version: v, name: base, path: filepath.Join(migrationsDir, e.Name())})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].version < files[j].version })
+	for i := 1; i < len(files); i++ {
+		if files[i].version == files[i-1].version {
+			return nil, fmt.Errorf("迁移版本重复: %s, %s", files[i-1].name, files[i].name)
+		}
+	}
 	return files, nil
 }
 
@@ -181,4 +201,40 @@ func appliedVersions(ctx context.Context, conn *pgx.Conn) (map[int64]bool, error
 		applied[v] = true
 	}
 	return applied, rows.Err()
+}
+
+// 兼容旧文件独占一行的 BEGIN;/COMMIT;。新文件只写迁移主体。
+// 约定仅允许前置行注释，拒绝未配对或内嵌的事务控制。
+var outerTx = regexp.MustCompile(`(?is)^\s*(?:--[^\n]*\n\s*)*BEGIN\s*;\s*(.*?)\s*COMMIT\s*;\s*$`)
+var txControl = regexp.MustCompile(`(?ims)(?:^|;)(?:\s|/\*.*?\*/|--[^\n]*\n)*(?:(?:begin|end|commit|rollback|abort|start\s+transaction|prepare\s+transaction)\b)`)
+
+func migrationBody(sql string) (string, error) {
+	if m := outerTx.FindStringSubmatch(sql); m != nil {
+		sql = m[1]
+	}
+	if txControl.MatchString(sql) {
+		return "", fmt.Errorf("迁移主体包含事务控制语句")
+	}
+	return sql, nil
+}
+
+func apply(ctx context.Context, conn *pgx.Conn, version int64, sql string) error {
+	body, err := migrationBody(sql)
+	if err != nil {
+		return err
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(ctx, body); err == nil {
+		_, err = tx.Exec(ctx, "INSERT INTO schema_migrations(version) VALUES ($1)", version)
+	}
+	if err != nil {
+		rb := tx.Rollback(context.Background())
+		slog.Warn("migration rollback", "version", version, "rollback_error", rb)
+		return err
+	}
+	return tx.Commit(ctx)
 }

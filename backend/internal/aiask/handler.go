@@ -4,12 +4,12 @@
 package aiask
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -17,15 +17,13 @@ import (
 
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
+	"github.com/greatgeek/TingShuo/backend/pkg/llmclient"
 	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var (
-	askLim   = httpx.NewLimiter(6, 10)  // 每用户 6/分钟
-	askDaily = httpx.NewDailyQuota(100) // 每用户 100/天（LLM 成本护栏）
-)
+var askLim = httpx.NewLimiter(6, 10)
 
 type Handler struct {
 	pool   *pgxpool.Pool
@@ -256,25 +254,36 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.FromContext(r.Context())
-	if !askLim.Allow(userID) || !askDaily.Allow(userID) {
+	if !askLim.Allow(userID) {
 		httpx.Err(w, httpx.NewError(http.StatusTooManyRequests, "QUOTA", "提问过于频繁，请稍后再试（每日上限 100 问）"))
 		return
 	}
 	msgs := []map[string]any{{"role": "system", "content": system}}
 	// 历史以 DB 为准（跨设备留痕）：最近 20 条作上下文
-	if rows, err := h.pool.Query(r.Context(), `
+	rows, err := h.pool.Query(r.Context(), `
 		SELECT role, content FROM (
 			SELECT role, content, created_at FROM ai_chat
 			WHERE user_id = $1 AND sentence_text = $2
 			ORDER BY created_at DESC LIMIT 20
-		) t ORDER BY created_at`, userID, histKey); err == nil {
-		for rows.Next() {
-			var role, content string
-			if rows.Scan(&role, &content) == nil && content != "" {
-				msgs = append(msgs, map[string]any{"role": role, "content": content})
-			}
+		) t ORDER BY created_at`, userID, histKey)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var role, content string
+		if err := rows.Scan(&role, &content); err != nil {
+			httpx.Err(w, httpx.Internal(err.Error()))
+			return
 		}
-		rows.Close()
+		if content != "" {
+			msgs = append(msgs, map[string]any{"role": role, "content": content})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
 	}
 	msgs = append(msgs, map[string]any{"role": "user", "content": req.Question})
 
@@ -296,6 +305,23 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 	}
 	hr.Header.Set("Content-Type", "application/json")
 	hr.Header.Set("Authorization", "Bearer "+os.Getenv("LLM_API_KEY"))
+	release, ok := httpx.ReserveLLM(userID)
+	if !ok {
+		httpx.Err(w, httpx.NewError(429, "LLM_BUSY", "进行中的生成或问答过多，请稍后再试"))
+		return
+	}
+	defer release()
+	// 在请求发出之前占用预算，断流也可能已计费。
+	tag, err := h.pool.Exec(r.Context(), `INSERT INTO ai_daily_usage(user_id,requests) VALUES($1,1)
+		ON CONFLICT(user_id,day) DO UPDATE SET requests=ai_daily_usage.requests+1 WHERE ai_daily_usage.requests<100`, userID)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		httpx.Err(w, httpx.NewError(429, "QUOTA", "今日已达 100 问上限"))
+		return
+	}
 	resp, err := h.client.Do(hr)
 	if err != nil {
 		httpx.Err(w, httpx.BadGateway("AI 请求失败: "+err.Error()))
@@ -311,69 +337,56 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
-	fl, _ := w.(http.Flusher)
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
-	var reply, reasoning strings.Builder
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if payload == "[DONE]" {
-			break
-		}
-		var chunk struct {
-			Choices []struct {
-				Delta struct {
-					Content   *string `json:"content"`
-					Reasoning *string `json:"reasoning_content"`
-				} `json:"delta"`
-			} `json:"choices"`
-		}
-		if json.Unmarshal([]byte(payload), &chunk) != nil || len(chunk.Choices) == 0 {
-			continue
-		}
-		dl := chunk.Choices[0].Delta
-		if dl.Reasoning != nil && *dl.Reasoning != "" {
-			reasoning.WriteString(*dl.Reasoning)
-			eb, _ := json.Marshal(*dl.Reasoning)
-			fmt.Fprintf(w, "event: think\ndata: %s\n\n", eb)
-			fl.Flush()
-		}
-		if dl.Content != nil && *dl.Content != "" {
-			reply.WriteString(*dl.Content)
-			cb, _ := json.Marshal(*dl.Content)
-			fmt.Fprintf(w, "event: text\ndata: %s\n\n", cb)
-			fl.Flush()
-		}
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		httpx.Err(w, httpx.Internal("streaming unavailable"))
+		return
 	}
-	// 上游断流时 scanner 会带错误退出：不能把半截回答当完整回复入库。
-	if err := sc.Err(); err != nil {
+	var reply, reasoning strings.Builder
+	emit := func(event, text string) error {
+		if text == "" {
+			return nil
+		}
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, mustJSON(text)); err != nil {
+			return err
+		}
+		fl.Flush()
+		return nil
+	}
+	err = llmclient.ReadStream(resp.Body, func(text, think string) error {
+		reasoning.WriteString(think)
+		reply.WriteString(text)
+		if err := emit("think", think); err != nil {
+			return err
+		}
+		return emit("text", text)
+	})
+	if err != nil {
 		fmt.Fprintf(w, "event: error\ndata: %s\n\n", mustJSON(map[string]any{"message": "AI 输出中断，请重试"}))
 		fl.Flush()
 		return
 	}
-	if reply.Len() == 0 {
+	if strings.TrimSpace(reply.String()) == "" {
 		fmt.Fprintf(w, "event: error\ndata: %s\n\n", mustJSON(map[string]any{"message": "AI 返回空回复"}))
 		fl.Flush()
 		return
 	}
-	// 对话留痕：问与答各落一行（跨设备可回看）
-	_, _ = h.pool.Exec(r.Context(), `
-		INSERT INTO ai_chat (id, user_id, sentence_text, role, content)
-		VALUES ($1, $2, $3, 'user', $4)`,
-		ulid.MustNew(), userID, histKey, req.Question)
-	_, _ = h.pool.Exec(r.Context(), `
-		INSERT INTO ai_chat (id, user_id, sentence_text, role, content)
-		VALUES ($1, $2, $3, 'assistant', $4)`,
-		ulid.MustNew(), userID, histKey, reply.String())
-	_, _ = h.pool.Exec(r.Context(), `
+	// 单条语句保存完整问答，并保持时间排序。
+	if _, err := h.pool.Exec(r.Context(), `INSERT INTO ai_chat(id,user_id,sentence_text,role,content,created_at)
+		VALUES($1,$2,$3,'user',$4,now()),($5,$2,$3,'assistant',$6,now()+interval '1 microsecond')`,
+		ulid.MustNew(), userID, histKey, req.Question, ulid.MustNew(), reply.String()); err != nil {
+		slog.Error("chat history", "error", err)
+		fmt.Fprintf(w, "event: error\ndata: %s\n\n", mustJSON(map[string]any{"message": "问答保存失败，请重试"}))
+		fl.Flush()
+		return
+	}
+	if _, err := h.pool.Exec(r.Context(), `
 		INSERT INTO llm_call_log (id, user_id, lesson_id, model, prompt_tokens, output_tokens, duration_ms)
 		VALUES ($1, $2, NULL, $3, $4, $5, $6)`,
 		ulid.MustNew(), userID, os.Getenv("LLM_MODEL"),
-		len([]rune(system+req.Question)), len([]rune(reply.String())), time.Since(start).Milliseconds())
+		len([]rune(system+req.Question)), len([]rune(reply.String())), time.Since(start).Milliseconds()); err != nil {
+		slog.Error("chat cost log", "error", err)
+	}
 	fmt.Fprintf(w, "event: done\ndata: %s\n\n", mustJSON(map[string]any{"reply": reply.String(), "reasoning": reasoning.String()}))
 	fl.Flush()
 }
@@ -405,6 +418,10 @@ func (h *Handler) Chat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		items = append(items, map[string]any{"role": role, "content": content, "at": at.Format(time.RFC3339)})
+	}
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }

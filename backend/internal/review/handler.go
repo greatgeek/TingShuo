@@ -10,6 +10,7 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
 	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -50,29 +51,51 @@ func (h *Handler) Add(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 首次入池 interval=1 → due = today+1（§8.5）
-	_, err := h.pool.Exec(r.Context(), `
+	var due string
+	err := h.pool.QueryRow(r.Context(), `
 		INSERT INTO review_item (id, user_id, sentence_id, source, interval_days, due_date)
 		VALUES ($1, $2, $3, $4, 1, CURRENT_DATE + 1)
 		ON CONFLICT (sentence_id) DO UPDATE
-		  SET mastered = false, source = EXCLUDED.source, updated_at = now()`,
-		ulid.MustNew(), userID, req.SentenceID, req.Source)
+		  SET mastered = false, source = EXCLUDED.source, updated_at = now(),
+          interval_days=CASE WHEN review_item.mastered THEN 1 ELSE review_item.interval_days END,
+          due_date=CASE WHEN review_item.mastered THEN CURRENT_DATE+1 ELSE review_item.due_date END
+		RETURNING due_date::text`,
+		ulid.MustNew(), userID, req.SentenceID, req.Source).Scan(&due)
 	if err != nil {
 		httpx.Err(w, httpx.Internal("入池失败: "+err.Error()))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
-		"sentence_id": req.SentenceID, "source": req.Source, "due_date": time.Now().AddDate(0, 0, 1).Format("2006-01-02"),
+		"sentence_id": req.SentenceID, "source": req.Source, "due_date": due,
 	})
 }
 
-// Due GET /reviews/due?date=YYYY-MM-DD —— 到期列表（FR-7.5，按到期时间排序）。
-func (h *Handler) Due(w http.ResponseWriter, r *http.Request) {
-	userID := auth.FromContext(r.Context())
+const dueFilter = ` WHERE rv.user_id = $1 AND rv.mastered = false AND rv.due_date <= $2`
+
+func dueDate(r *http.Request) string {
 	date := r.URL.Query().Get("date")
 	if date == "" {
 		date = time.Now().Format("2006-01-02")
 	}
+	return date
+}
 
+// Count 与 Due 保持相同的句子关联，排除已不存在的句子。
+func (h *Handler) Count(w http.ResponseWriter, r *http.Request) {
+	var count int64
+	err := h.pool.QueryRow(r.Context(), `
+		SELECT COUNT(*) FROM review_item rv
+		JOIN sentence s ON s.id = rv.sentence_id`+dueFilter,
+		auth.FromContext(r.Context()), dueDate(r)).Scan(&count)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]int64{"count": count})
+}
+
+// Due GET /reviews/due?date=YYYY-MM-DD —— 到期列表（FR-7.5，按到期时间排序）。
+func (h *Handler) Due(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.pool.Query(r.Context(), `
 		SELECT rv.id, rv.sentence_id, rv.source, rv.interval_days, rv.due_date::text,
 		       rv.error_count, rv.mastered, s.text, s.translation, s.speaker, s.lesson_id,
@@ -83,9 +106,8 @@ func (h *Handler) Due(w http.ResponseWriter, r *http.Request) {
 			SELECT a.id AS audio_id FROM audio_asset a
 			WHERE a.sentence_id = s.id AND a.status = 'ready'
 			ORDER BY (a.rate = 1.0) DESC LIMIT 1
-		) aa ON true
-		WHERE rv.user_id = $1 AND rv.mastered = false AND rv.due_date <= $2
-		ORDER BY rv.due_date`, userID, date)
+		) aa ON true`+dueFilter+`
+		ORDER BY rv.due_date`, auth.FromContext(r.Context()), dueDate(r))
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
@@ -118,6 +140,10 @@ func (h *Handler) Due(w http.ResponseWriter, r *http.Request) {
 			"sentence": sentence,
 		})
 	}
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "count": len(items)})
 }
 
@@ -147,6 +173,10 @@ func (h *Handler) Pool(w http.ResponseWriter, r *http.Request) {
 			active = append(active, sid)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"active": active, "mastered": mastered,
 	})
@@ -170,30 +200,16 @@ func (h *Handler) SubmitResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var curInterval int
-	err := h.pool.QueryRow(r.Context(), `
-		SELECT interval_days FROM review_item
-		WHERE id = $1 AND user_id = $2`, reviewID, userID).Scan(&curInterval)
-	if err != nil {
-		httpx.Err(w, httpx.NotFound("复习项不存在或不属于当前用户"))
-		return
-	}
-
-	interval, dueDate, errDelta := ApplyResult(curInterval, req.Result, time.Now())
-	var lastResult = string(req.Result)
-	_, err = h.pool.Exec(r.Context(), `
-		UPDATE review_item SET
-			interval_days = $3, due_date = $4::date, last_result = $5,
-			error_count = error_count + $6, updated_at = now()
-		WHERE id = $1 AND user_id = $2`,
-		reviewID, userID, interval, dueDate.Format("2006-01-02"), lastResult, errDelta)
-	if err != nil {
-		httpx.Err(w, httpx.Internal("更新复习状态失败: "+err.Error()))
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"review_id": reviewID, "interval_days": interval,
-		"due_date": dueDate.Format("2006-01-02"), "result": lastResult,
+	Submit(w, r, h.pool, userID, "sentence:"+reviewID, req, func(tx pgx.Tx) (map[string]any, error) {
+		var days int
+		if err := tx.QueryRow(r.Context(), `SELECT interval_days FROM review_item WHERE id=$1 AND user_id=$2 FOR UPDATE`, reviewID, userID).Scan(&days); err != nil {
+			return nil, err
+		}
+		interval, _, delta := ApplyResult(days, req.Result, time.Now())
+		var due string
+		err := tx.QueryRow(r.Context(), `UPDATE review_item SET interval_days=$3,due_date=CURRENT_DATE+$3::int,last_result=$4,
+			mastered=mastered AND $4<>'fail',error_count=error_count+$5,updated_at=now() WHERE id=$1 AND user_id=$2 RETURNING due_date::text`, reviewID, userID, interval, req.Result, delta).Scan(&due)
+		return map[string]any{"review_id": reviewID, "interval_days": interval, "due_date": due, "result": req.Result}, err
 	})
 }
 

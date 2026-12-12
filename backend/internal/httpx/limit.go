@@ -117,3 +117,28 @@ func ClientIP(r *http.Request) string {
 	}
 	return r.RemoteAddr
 }
+
+// 限制单进程同一用户的交互式付费请求。播客另有串行 worker。
+// 成功后由实际调用上游的 goroutine 释放，不能在 Start 返回时释放。
+var llmSlots = struct {
+	sync.Mutex
+	active map[string]int
+}{active: make(map[string]int)}
+
+func ReserveLLM(user string) (release func(), ok bool) {
+	llmSlots.Lock()
+	defer llmSlots.Unlock()
+	const perUser = 3
+	if llmSlots.active[user] >= perUser {
+		return nil, false
+	}
+	llmSlots.active[user]++
+	return sync.OnceFunc(func() {
+		llmSlots.Lock()
+		defer llmSlots.Unlock()
+		llmSlots.active[user]--
+		if llmSlots.active[user] == 0 {
+			delete(llmSlots.active, user)
+		}
+	}), true
+}

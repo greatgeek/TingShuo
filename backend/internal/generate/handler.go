@@ -9,6 +9,7 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
 	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -22,15 +23,15 @@ func NewHandler(pool *pgxpool.Pool) *Handler { return &Handler{pool: pool} }
 func dedupMaterials(out *GenerationOutput) {
 	for mi := range out.Materials {
 		m := &out.Materials[mi]
-		keep := map[string]string{} // text → 保留句的临时 ID
-		drop := map[string]string{} // 重复句临时 ID → 保留句临时 ID
+		keep := map[[2]string]string{} // 文本及短语读音 → 保留句的临时 ID
+		drop := map[string]string{}    // 重复句临时 ID → 保留句临时 ID
 		kept := make([]SentenceGen, 0, len(m.Sentences))
 		for _, s := range m.Sentences {
-			if first, dup := keep[s.Text]; dup {
+			if first, dup := keep[s.dedupKey(m.Type)]; dup {
 				drop[s.ID] = first
 				continue
 			}
-			keep[s.Text] = s.ID
+			keep[s.dedupKey(m.Type)] = s.ID
 			kept = append(kept, s)
 		}
 		if len(drop) == 0 {
@@ -39,19 +40,18 @@ func dedupMaterials(out *GenerationOutput) {
 		m.Sentences = kept
 		for wid, occ := range out.WordOccurrence {
 			ns := make([]string, 0, len(occ.Sentences))
-			changed := false
+			seen := map[string]bool{}
 			for _, sid := range occ.Sentences {
 				if to, dup := drop[sid]; dup {
-					ns = append(ns, to)
-					changed = true
-				} else {
+					sid = to
+				}
+				if !seen[sid] {
 					ns = append(ns, sid)
+					seen[sid] = true
 				}
 			}
-			if changed {
-				occ.Sentences = ns
-				out.WordOccurrence[wid] = occ
-			}
+			occ.Sentences = ns
+			out.WordOccurrence[wid] = occ
 		}
 	}
 }
@@ -64,7 +64,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	lessonID := chi.URLParam(r, "id")
 
 	var req struct {
-		Mode              string `json:"mode"`
+		Mode             string `json:"mode"`
 		GenerationOutput `json:",inline"`
 	}
 	if e := httpx.DecodeLoose(r, &req); e != nil {
@@ -73,11 +73,23 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 	out := req.GenerationOutput
 
-	// 课程归属校验
-	var status string
-	err := h.pool.QueryRow(r.Context(), `
-		SELECT status FROM daily_lesson WHERE id = $1 AND user_id = $2`,
-		lessonID, userID).Scan(&status)
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	defer tx.Rollback(r.Context())
+	ctx := r.Context()
+
+	// 先锁课程，再用独立语句读取最新材料和词单。
+	var lockedID string
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM daily_lesson WHERE id = $1 AND user_id = $2 AND archived_at IS NULL FOR UPDATE`,
+		lessonID, userID).Scan(&lockedID)
+	if err != nil && err != pgx.ErrNoRows {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	if err != nil {
 		httpx.Err(w, httpx.NotFound("课程不存在或不属于当前用户"))
 		return
@@ -86,7 +98,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	// 句子模式与短语模式可任意先后补全，各自只允许一份
 	if req.Mode == "phrases" {
 		var cnt int
-		if err := h.pool.QueryRow(r.Context(), `
+		if err = tx.QueryRow(ctx, `
 			SELECT count(*) FROM material WHERE lesson_id = $1 AND type = 'phrases'`,
 			lessonID).Scan(&cnt); err != nil {
 			httpx.Err(w, httpx.Internal(err.Error()))
@@ -98,7 +110,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		var cnt int
-		if err := h.pool.QueryRow(r.Context(), `
+		if err = tx.QueryRow(ctx, `
 			SELECT count(*) FROM material WHERE lesson_id = $1 AND type IN ('dialogue', 'passage')`,
 			lessonID).Scan(&cnt); err != nil {
 			httpx.Err(w, httpx.Internal(err.Error()))
@@ -110,26 +122,31 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 本课词集合（wordID → isKey）
-	words := map[string]bool{}
-	wrows, err := h.pool.Query(r.Context(),
-		`SELECT word_id, is_key FROM lesson_word WHERE lesson_id = $1`, lessonID)
+	refs, err := loadWords(ctx, tx, lessonID)
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
 	}
-	defer wrows.Close()
-	for wrows.Next() {
-		var wid string
-		var isKey bool
-		if err := wrows.Scan(&wid, &isKey); err != nil {
-			httpx.Err(w, httpx.Internal(err.Error()))
+	words := map[string]bool{}
+	for _, v := range refs {
+		words[v.ID] = v.Key
+	}
+	if err := normalizeWords(&out, refs); err != nil {
+		httpx.Err(w, httpx.BadRequest("WORD_ID_INVALID", err.Error()))
+		return
+	}
+	for _, m := range out.Materials {
+		if (req.Mode == "phrases") != (m.Type == "phrases") {
+			httpx.Err(w, httpx.BadRequest("MODE_INVALID", "材料类型与上传模式不符"))
 			return
 		}
-		words[wid] = isKey
+		for _, sent := range m.Sentences {
+			if !ValidSentence(sent.Text, sent.Translation) {
+				httpx.Err(w, httpx.BadRequest("SENTENCE_INVALID", "句子或译文未通过校验 "+sent.ID))
+				return
+			}
+		}
 	}
-	wrows.Close()
-
 	// 材料内句子文本去重：LLM 偶发输出内容重复的句子（不同临时 ID、相同文本），
 	// 保留首个，后续重复句的 word_occurrence 引用重定向到保留句
 	dedupMaterials(&out)
@@ -142,15 +159,6 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-
-	// ---- 落库（事务）----
-	tx, err := h.pool.Begin(r.Context())
-	if err != nil {
-		httpx.Err(w, httpx.Internal(err.Error()))
-		return
-	}
-	defer tx.Rollback(r.Context())
-	ctx := r.Context()
 
 	matIDMap := map[string]string{}  // mid → 真实 material id
 	sentIDMap := map[string]string{} // sid → 真实 sentence id
@@ -167,10 +175,6 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, s := range m.Sentences {
-			if !ValidSentence(s.Text, s.Translation) {
-				warnings = append(warnings, "sentence_rejected:"+s.ID)
-				continue
-			}
 			ruby := BuildRubyTokens(s.Text)
 			if ratio := KanaCrossCheck(ruby, s.Kana); ratio < 0.5 && s.Kana != "" {
 				warnings = append(warnings, "kana_mismatch:"+s.ID)
@@ -259,9 +263,9 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		warnings = []string{}
 	}
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
-		"status":        "ready",
-		"material_ids":  matIDMap,
-		"sentence_ids":  sentIDMap,
-		"warnings":       warnings,
+		"status":       "ready",
+		"material_ids": matIDMap,
+		"sentence_ids": sentIDMap,
+		"warnings":     warnings,
 	})
 }

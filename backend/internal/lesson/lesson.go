@@ -2,9 +2,11 @@
 package lesson
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +25,7 @@ func NewHandler(pool *pgxpool.Pool) *Handler { return &Handler{pool: pool} }
 // ---- POST /lessons：提交词单建课（status=draft）----
 
 type createReq struct {
+	ReplaceID  string         `json:"replace_lesson_id"`
 	LessonDate string         `json:"lesson_date"` // YYYY-MM-DD
 	Words      []WordInput    `json:"words"`
 	Params     map[string]any `json:"params"` // 生成参数快照（scenes/level/context...）
@@ -50,126 +53,152 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 	paramsJSON, _ := json.Marshal(req.Params)
 
-	// 同日幂等：已有课程时——draft 允许重新提交词单（试用反馈 2026-10-26），
-	// 非 draft（ready 等）保持一天一课语义（§6.3）
-	var existingID, existingStatus string
-	err = h.pool.QueryRow(r.Context(), `
-		SELECT id, status FROM daily_lesson WHERE user_id = $1 AND lesson_date = $2`,
-		userID, date).Scan(&existingID, &existingStatus)
-	if err != nil && err != pgx.ErrNoRows {
-		httpx.Err(w, httpx.Internal("查询当日课程失败: "+err.Error()))
-		return
-	}
-
-	if existingID != "" {
-		if existingStatus != "draft" {
-			httpx.WriteJSON(w, http.StatusConflict, map[string]any{
-				"lesson_id": existingID,
-				"existing":  true,
-				"error":     map[string]string{"code": "LESSON_EXISTS", "message": "当日课程已存在（一天一课）"},
-			})
-			return
-		}
-		if err := h.replaceDraftWords(r, existingID, userID, words, paramsJSON); err != nil {
-			httpx.Err(w, httpx.Internal("更新词单失败: "+err.Error()))
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"lesson_id": existingID, "status": "draft", "word_count": len(words), "updated": true,
-		})
-		return
-	}
-
-	lessonID := ulid.MustNew()
-	if _, err := h.pool.Exec(r.Context(), `
-		INSERT INTO daily_lesson (id, user_id, lesson_date, status, word_count, generate_params)
-		VALUES ($1, $2, $3, 'draft', $4, $5)`,
-		lessonID, userID, date, len(words), paramsJSON); err != nil {
-		httpx.Err(w, httpx.Internal("建课失败: "+err.Error()))
-		return
-	}
-	if err := h.replaceDraftWords(r, lessonID, userID, words, paramsJSON); err != nil {
-		httpx.Err(w, httpx.Internal("词单入库失败: "+err.Error()))
-		return
-	}
-
-	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
-		"lesson_id":  lessonID,
-		"status":     "draft",
-		"word_count": len(words),
-	})
-}
-
-// ---- DELETE /lessons/{id}：删除课程（级联清理；音频对象不删——cache_key 全局资产，重建后同句直接命中，§8 只写不删原则）----
-
-func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
-	userID := auth.FromContext(r.Context())
-	lessonID := chi.URLParam(r, "id")
-
-	var exists bool
-	if err := h.pool.QueryRow(r.Context(), `
-		SELECT EXISTS (SELECT 1 FROM daily_lesson WHERE id = $1 AND user_id = $2)`,
-		lessonID, userID).Scan(&exists); err != nil || !exists {
-		httpx.Err(w, httpx.NotFound("课程不存在或不属于当前用户"))
-		return
-	}
-
-	tx, err := h.pool.Begin(r.Context())
+	ctx := r.Context()
+	tx, err := h.pool.Begin(ctx)
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
 	}
-	defer tx.Rollback(r.Context())
-	ctx := r.Context()
-
-	// 依 FK 顺序清理（收藏 → 复习 → 练习 → 音频资产 → 词句关联 → 问答 → 句子 → 材料 → 词关联 → 课程）
-	steps := []string{
-		`DELETE FROM favorite_sentence WHERE sentence_id IN (SELECT id FROM sentence WHERE lesson_id = $1)`,
-		`DELETE FROM favorite_material WHERE material_id IN (SELECT id FROM material WHERE lesson_id = $1)`,
-		`DELETE FROM review_item WHERE sentence_id IN (SELECT id FROM sentence WHERE lesson_id = $1)`,
-		`DELETE FROM practice_record WHERE sentence_id IN (SELECT id FROM sentence WHERE lesson_id = $1)`,
-		`DELETE FROM audio_asset WHERE sentence_id IN (SELECT id FROM sentence WHERE lesson_id = $1)`,
-		`DELETE FROM word_sentence WHERE lesson_id = $1`,
-		`DELETE FROM qa_item WHERE lesson_id = $1`,
-		`DELETE FROM sentence WHERE lesson_id = $1`,
-		`DELETE FROM material WHERE lesson_id = $1`,
-		`DELETE FROM lesson_word WHERE lesson_id = $1`,
-		`DELETE FROM daily_lesson WHERE id = $1 AND user_id = $2`,
+	defer tx.Rollback(ctx)
+	// 对还没有当日行的首次提交也串行化，与恢复使用相同锁顺序。
+	if err = lockLessons(ctx, tx, userID); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
 	}
-	for i, sqlText := range steps {
-		var args []any
-		if strings.Contains(sqlText, "user_id = $2") {
-			args = []any{lessonID, userID}
-		} else {
-			args = []any{lessonID}
+	var id, status string
+	err = tx.QueryRow(ctx, `SELECT id,status FROM daily_lesson WHERE user_id=$1 AND lesson_date=$2
+		AND archived_at IS NULL FOR UPDATE`, userID, date).Scan(&id, &status)
+	if err != nil && err != pgx.ErrNoRows {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	if req.ReplaceID != "" {
+		if id != req.ReplaceID {
+			httpx.Err(w, httpx.Conflict("LESSON_CHANGED", "当前课程已变更，请刷新"))
+			return
 		}
-		if _, err := tx.Exec(ctx, sqlText, args...); err != nil {
-			httpx.Err(w, httpx.Internal(fmt.Sprintf("级联删除第 %d 步失败: %v", i+1, err)))
+		if _, err = tx.Exec(ctx, `UPDATE daily_lesson SET archived_at=now() WHERE id=$1`, id); err != nil {
+			httpx.Err(w, httpx.Internal(err.Error()))
+			return
+		}
+		id = ""
+	} else if id != "" && status != "draft" {
+		// 旧客户端只比较词面，读音变化时不能让其误复用。
+		var sameSurface, sameWords bool
+		surfaces, readings := make([]string, len(words)), make([]string, len(words))
+		for i, v := range words {
+			surfaces[i], readings[i] = v.Surface, v.Reading
+		}
+		err = tx.QueryRow(ctx, `WITH old AS (SELECT surface,coalesce(reading,'') reading FROM lesson_word lw JOIN word w ON w.id=lw.word_id WHERE lesson_id=$1),
+			proposed AS (SELECT * FROM unnest($2::text[],$3::text[]) AS p(surface,reading))
+			SELECT ARRAY(SELECT DISTINCT surface FROM old ORDER BY surface)=ARRAY(SELECT DISTINCT surface FROM proposed ORDER BY surface),
+			NOT EXISTS ((TABLE old EXCEPT TABLE proposed) UNION ALL (TABLE proposed EXCEPT TABLE old))`, id, surfaces, readings).Scan(&sameSurface, &sameWords)
+		if err != nil {
+			httpx.Err(w, httpx.Internal(err.Error()))
+			return
+		}
+		msg := "当日课程已存在（一天一课）"
+		if sameSurface && !sameWords {
+			msg = "同形词读音已变更，请确认换词重建"
+		}
+		httpx.WriteJSON(w, http.StatusConflict, map[string]any{"lesson_id": id, "existing": true, "same_words": sameWords, "error": map[string]string{"code": "LESSON_EXISTS", "message": msg}})
+		return
+	}
+	code := http.StatusOK
+	if id == "" {
+		code = http.StatusCreated
+		id = ulid.MustNew()
+		if _, err = tx.Exec(ctx, `INSERT INTO daily_lesson (id,user_id,lesson_date,status) VALUES ($1,$2,$3,'draft')`, id, userID, date); err != nil {
+			httpx.Err(w, httpx.Internal(err.Error()))
+			return
+		}
+	} else {
+		if _, err = tx.Exec(ctx, `DELETE FROM lesson_word WHERE lesson_id=$1`, id); err != nil {
+			httpx.Err(w, httpx.Internal(err.Error()))
 			return
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
+	ids := make([]string, len(words))
+	if err = replaceDraftWords(ctx, tx, id, userID, words, paramsJSON, ids); err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	if err = tx.Commit(ctx); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	h.queueClips(ctx, words)
+	httpx.WriteJSON(w, code, map[string]any{"lesson_id": id, "status": "draft", "word_count": len(words), "word_ids": ids, "updated": code == http.StatusOK})
+}
+
+func lockLessons(ctx context.Context, tx pgx.Tx, user string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,41))`, user)
+	return err
+}
+
+// 旧客户端先 DELETE 再 POST。仅归档，保留生成任务、播客、收藏与学习记录。
+func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
+	tag, err := h.pool.Exec(r.Context(), `UPDATE daily_lesson SET archived_at=now() WHERE id=$1 AND user_id=$2 AND archived_at IS NULL`, chi.URLParam(r, "id"), auth.FromContext(r.Context()))
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		httpx.Err(w, httpx.NotFound("课程不存在或不属于当前用户"))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// replaceDraftWords 词入库 + lesson_word 全量重建（新课后提交；draft 课重新提交词单时复用）。
-func (h *Handler) replaceDraftWords(r *http.Request, lessonID, userID string, words []WordInput, paramsJSON []byte) error {
-	tx, err := h.pool.Begin(r.Context())
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(r.Context())
+// Restore 允许恢复到空日期或替换未完成的草稿，不隐式覆盖成课。
+func (h *Handler) Restore(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-
-	// draft 课尚未生成材料（无 sentence 引用），旧词关联可安全清除
-	if _, err := tx.Exec(ctx, `DELETE FROM lesson_word WHERE lesson_id = $1`, lessonID); err != nil {
-		return err
+	uid, id := auth.FromContext(ctx), chi.URLParam(r, "id")
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
 	}
+	defer tx.Rollback(ctx)
+	if err = lockLessons(ctx, tx, uid); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	var date time.Time
+	err = tx.QueryRow(ctx, `SELECT lesson_date FROM daily_lesson WHERE id=$1 AND user_id=$2 AND archived_at IS NOT NULL FOR UPDATE`, id, uid).Scan(&date)
+	if err == pgx.ErrNoRows {
+		httpx.Err(w, httpx.NotFound("归档课程不存在"))
+		return
+	}
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	var current string
+	err = tx.QueryRow(ctx, `SELECT status FROM daily_lesson WHERE user_id=$1 AND lesson_date=$2 AND archived_at IS NULL FOR UPDATE`, uid, date).Scan(&current)
+	if err != nil && err != pgx.ErrNoRows {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	if current != "" && current != "draft" {
+		httpx.Err(w, httpx.Conflict("LESSON_EXISTS", "当日课程已存在"))
+		return
+	}
+	if _, err = tx.Exec(ctx, `UPDATE daily_lesson SET archived_at=now() WHERE user_id=$1 AND lesson_date=$2 AND archived_at IS NULL`, uid, date); err == nil {
+		_, err = tx.Exec(ctx, `UPDATE daily_lesson SET archived_at=NULL WHERE id=$1`, id)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"lesson_id": id})
+}
+
+func replaceDraftWords(ctx context.Context, tx pgx.Tx, lessonID, userID string, words []WordInput, paramsJSON []byte, wordIDs []string) error {
 	// 冲突时返回已有词的 ID，按输入顺序与 is_key 配对。
-	wordIDs := make([]string, len(words))
 	isKey := make([]bool, len(words))
 	var upserts pgx.Batch
 	for i, wi := range words {
@@ -202,9 +231,10 @@ func (h *Handler) replaceDraftWords(r *http.Request, lessonID, userID string, wo
 		lessonID, len(words), paramsJSON); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
+	return nil
+}
+
+func (h *Handler) queueClips(ctx context.Context, words []WordInput) {
 	// 原声例句在提交后尽力入队。worker 按 created_at 取词，同批按输入顺序错开时间。
 	surfaces := make([]string, len(words))
 	readings := make([]string, len(words))
@@ -222,10 +252,9 @@ func (h *Handler) replaceDraftWords(r *http.Request, lessonID, userID string, wo
 		FROM jobs ORDER BY queued_at
 		ON CONFLICT (word_key) DO NOTHING`,
 		surfaces, readings, meanings)
-	return nil
 }
 
-// ---- GET /lessons?from=&to= ----
+// GET /lessons?from=&to=&limit=&cursor= 。当前课按日期翻页，archived=true 时游标附带同日版本 ID。
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	userID := auth.FromContext(r.Context())
@@ -237,12 +266,35 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		to = "9999-12-31"
 	}
 
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			httpx.Err(w, httpx.BadRequest("LIMIT_INVALID", "limit 应为 1 到 100"))
+			return
+		}
+		limit = n
+	}
+	archived := r.URL.Query().Get("archived") == "true"
+	cursor := r.URL.Query().Get("cursor")
+	var afterID string
+	if archived {
+		cursor, afterID, _ = strings.Cut(cursor, ",")
+	}
+	for _, v := range []string{from, to, cursor} {
+		if _, err := time.Parse("2006-01-02", v); v != "" && err != nil {
+			httpx.Err(w, httpx.BadRequest("DATE_INVALID", "日期格式应为 YYYY-MM-DD"))
+			return
+		}
+	}
 	rows, err := h.pool.Query(r.Context(), `
 		SELECT id, lesson_date::text, status, word_count
 		FROM daily_lesson
 		WHERE user_id = $1 AND lesson_date BETWEEN $2 AND $3
-		ORDER BY lesson_date DESC LIMIT 100`,
-		userID, from, to)
+		AND ($4::text='' OR (lesson_date,id) < (NULLIF($4,'')::date,$7::text))
+		AND (archived_at IS NOT NULL)=$5
+		ORDER BY lesson_date DESC,id DESC LIMIT $6`,
+		userID, from, to, cursor, archived, limit+1, afterID)
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
@@ -261,7 +313,19 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			"lesson_id": id, "date": date, "status": status, "word_count": wc,
 		})
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"lessons": items})
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	next := ""
+	if len(items) > limit {
+		items = items[:limit]
+		next = items[limit-1]["date"].(string)
+		if archived {
+			next += "," + items[limit-1]["lesson_id"].(string)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"lessons": items, "next_cursor": next})
 }
 
 // ---- GET /lessons/{id}：全量（§6.2 示例结构）----
@@ -270,14 +334,26 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	userID := auth.FromContext(r.Context())
 	lessonID := chi.URLParam(r, "id")
 
+	// 让状态、词表和材料来自同一版本，避免并发上传时跨查询拼接出残缺快照。
+	tx, err := h.pool.BeginTx(r.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	defer tx.Rollback(r.Context())
 	// 课程归属校验
 	var lessonDate, status string
+	var archived bool
 	var wc *int
 	var level *string
-	err := h.pool.QueryRow(r.Context(), `
-		SELECT lesson_date::text, status, word_count, generate_params->>'level'
+	err = tx.QueryRow(r.Context(), `
+		SELECT lesson_date::text, status, word_count, generate_params->>'level', archived_at IS NOT NULL
 		FROM daily_lesson WHERE id = $1 AND user_id = $2`, lessonID, userID).
-		Scan(&lessonDate, &status, &wc, &level)
+		Scan(&lessonDate, &status, &wc, &level, &archived)
+	if err != nil && err != pgx.ErrNoRows {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	if err != nil {
 		httpx.Err(w, httpx.NotFound("课程不存在或不属于当前用户"))
 		return
@@ -285,12 +361,12 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 
 	// 词单（含课程内快照状态）
 	words := []map[string]any{}
-	wrows, err := h.pool.Query(r.Context(), `
+	wrows, err := tx.Query(r.Context(), `
 		SELECT w.id, w.surface, w.reading, w.pos, w.meaning, w.mastery,
 		       lw.is_key, lw.occurrence_count, lw.skipped, lw.skip_reason
 		FROM lesson_word lw JOIN word w ON w.id = lw.word_id
 		WHERE lw.lesson_id = $1
-		ORDER BY w.created_at`, lessonID)
+		ORDER BY w.created_at,w.id`, lessonID)
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
@@ -313,6 +389,10 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 			"occurrences": occur, "skipped": skipped, "skip_reason": skipReason,
 		})
 	}
+	if err := wrows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	wrows.Close()
 
 	// 材料 + 句子 + 音频（一次取回，代码内组装树）
@@ -333,7 +413,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		SortOrder   int
 		Ruby        []byte
 	}
-	srows, err := h.pool.Query(r.Context(), `
+	srows, err := tx.Query(r.Context(), `
 		SELECT m.id, m.type, m.scene, m.title, m.role_a, m.role_b, m.sort_order,
 		       s.id, s.speaker, s.text, s.kana, s.translation, s.para_no, s.sort_order,
 		       s.ruby_tokens
@@ -384,9 +464,13 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	if err := srows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	// 音频元数据按句子分组填充（§6.2：audios[].url 为 /audio/{id}/file）
 	if len(sentIDs) > 0 {
-		audioRows, aerr := h.pool.Query(r.Context(), `
+		audioRows, aerr := tx.Query(r.Context(), `
 			SELECT id, sentence_id, voice, rate, style, duration_ms, size_bytes
 			FROM audio_asset WHERE sentence_id = ANY($1) AND status = 'ready'`, sentIDs)
 		if aerr != nil {
@@ -410,6 +494,10 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 				"url": "/api/v1/audio/" + aid + "/file",
 			})
 		}
+		if err := audioRows.Err(); err != nil {
+			httpx.Err(w, httpx.Internal(err.Error()))
+			return
+		}
 		audioRows.Close()
 		for _, m := range mats {
 			for _, s := range m.Sentences {
@@ -420,8 +508,12 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if err := tx.Commit(r.Context()); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"lesson":    map[string]any{"id": lessonID, "date": lessonDate, "status": status, "word_count": wc, "level": level},
+		"lesson":    map[string]any{"id": lessonID, "date": lessonDate, "status": status, "word_count": wc, "level": level, "archived": archived},
 		"words":     words,
 		"materials": mats,
 	})

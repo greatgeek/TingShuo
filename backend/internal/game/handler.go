@@ -14,7 +14,9 @@ import (
 
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
+	"github.com/greatgeek/TingShuo/backend/internal/review"
 	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -126,6 +128,9 @@ func (h *Handler) resolveDir(ctx context.Context, uid, dirID string) (dirInfo, e
 			info.LessonNo = atoi(m[1])
 			info.LessonID = id
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return info, err
 	}
 	if !found {
 		return info, nil
@@ -489,8 +494,8 @@ func (h *Handler) loadWords(ctx context.Context, uid, dirID string) ([]wordRow, 
 	out := []wordRow{}
 	for rows.Next() {
 		var w wordRow
-		if rows.Scan(&w.ID, &w.Surface, &w.Reading, &w.Meaning, &w.Pos) != nil {
-			continue
+		if err := rows.Scan(&w.ID, &w.Surface, &w.Reading, &w.Meaning, &w.Pos); err != nil {
+			return nil, err
 		}
 		n := len([]rune(w.Reading))
 		if n < 2 || n > 12 || strings.Contains(w.Reading, "・") {
@@ -498,7 +503,7 @@ func (h *Handler) loadWords(ctx context.Context, uid, dirID string) ([]wordRow, 
 		}
 		out = append(out, w)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func shuffled[T any](in []T) []T {
@@ -1137,53 +1142,53 @@ func (h *Handler) Result(w http.ResponseWriter, r *http.Request) {
 	tagsJSON, _ := json.Marshal(tagWrong)
 	wrongJSON, _ := json.Marshal(wrongs)
 
-	if _, err := h.pool.Exec(ctx, `
+	review.Submit(w, r, h.pool, uid, "game:"+req.DirID, req, func(tx pgx.Tx) (map[string]any, error) {
+		if _, err := tx.Exec(ctx, `
 		INSERT INTO game_round (id, user_id, dir_id, game, difficulty, timed, total, correct, max_combo, avg_ms, tags, wrong)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-		ulid.MustNew(), uid, req.DirID, g, diff, req.Timed, total, correct, combo, avg, tagsJSON, wrongJSON); err != nil {
-		httpx.Err(w, httpx.Internal("保存游戏成绩失败: "+err.Error()))
-		return
-	}
+			ulid.MustNew(), uid, req.DirID, g, diff, req.Timed, total, correct, combo, avg, tagsJSON, wrongJSON); err != nil {
+			return nil, err
+		}
 
-	medal := ""
-	if g != "revenge" && !req.TimedOut && !hasSelf && total > 0 {
-		acc := float64(correct) / float64(total)
-		goldCombo, silverCombo := 8, 5
-		if total < goldCombo {
-			goldCombo = total
+		medal := ""
+		if g != "revenge" && !req.TimedOut && !hasSelf && total > 0 {
+			acc := float64(correct) / float64(total)
+			goldCombo, silverCombo := 8, 5
+			if total < goldCombo {
+				goldCombo = total
+			}
+			if total < silverCombo {
+				silverCombo = total
+			}
+			switch {
+			case acc >= 0.95 && combo >= goldCombo:
+				medal = "gold"
+			case acc >= 0.85 && combo >= silverCombo:
+				medal = "silver"
+			case acc >= 0.70:
+				medal = "bronze"
+			}
 		}
-		if total < silverCombo {
-			silverCombo = total
-		}
-		switch {
-		case acc >= 0.95 && combo >= goldCombo:
-			medal = "gold"
-		case acc >= 0.85 && combo >= silverCombo:
-			medal = "silver"
-		case acc >= 0.70:
-			medal = "bronze"
-		}
-	}
-	isBest := false
-	if g != "revenge" && !req.TimedOut && !hasSelf {
-		var curCorrect, curCombo, curAvg int
-		var curMedal string
-		err := h.pool.QueryRow(ctx, `
+		isBest := false
+		if g != "revenge" && !req.TimedOut && !hasSelf {
+			var curCorrect, curCombo, curAvg int
+			var curMedal string
+			err := tx.QueryRow(ctx, `
 			SELECT best_correct, best_combo, best_avg_ms, medal FROM game_best
 			WHERE user_id=$1 AND dir_id=$2 AND game=$3 AND difficulty=$4`,
-			uid, req.DirID, g, diff).Scan(&curCorrect, &curCombo, &curAvg, &curMedal)
-		if err == nil {
-			if betterResult(medal, correct, combo, avg, curMedal, curCorrect, curCombo, curAvg) {
-				isBest = true
-				_, _ = h.pool.Exec(ctx, `
+				uid, req.DirID, g, diff).Scan(&curCorrect, &curCombo, &curAvg, &curMedal)
+			if err == nil {
+				if betterResult(medal, correct, combo, avg, curMedal, curCorrect, curCombo, curAvg) {
+					isBest = true
+					_, err = tx.Exec(ctx, `
 					UPDATE game_best SET best_correct=$5, best_total=$6, best_combo=$7,
 					       best_avg_ms=$8, medal=$9, updated_at=now()
 					WHERE user_id=$1 AND dir_id=$2 AND game=$3 AND difficulty=$4`,
-					uid, req.DirID, g, diff, correct, total, combo, avg, medal)
-			}
-		} else {
-			isBest = true
-			_, _ = h.pool.Exec(ctx, `
+						uid, req.DirID, g, diff, correct, total, combo, avg, medal)
+				}
+			} else if err == pgx.ErrNoRows {
+				isBest = true
+				_, err = tx.Exec(ctx, `
 				INSERT INTO game_best (user_id, dir_id, game, difficulty, best_correct, best_total,
 				                       best_combo, best_avg_ms, medal)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -1191,63 +1196,77 @@ func (h *Handler) Result(w http.ResponseWriter, r *http.Request) {
 				  best_correct=EXCLUDED.best_correct, best_total=EXCLUDED.best_total,
 				  best_combo=EXCLUDED.best_combo, best_avg_ms=EXCLUDED.best_avg_ms,
 				  medal=EXCLUDED.medal, updated_at=now()`,
-				uid, req.DirID, g, diff, correct, total, combo, avg, medal)
+					uid, req.DirID, g, diff, correct, total, combo, avg, medal)
+			}
+			if err != nil {
+				return nil, err
+			}
 		}
-	}
 
-	for tag, d := range weakDeltas {
-		_, _ = h.pool.Exec(ctx, `
+		for tag, d := range weakDeltas {
+			_, err = tx.Exec(ctx, `
 			INSERT INTO game_weak (user_id, tag, wrong, correct, updated_at)
 			VALUES ($1,$2,$3,$4,now())
 			ON CONFLICT (user_id, tag) DO UPDATE SET
 			  wrong = game_weak.wrong + EXCLUDED.wrong,
 			  correct = game_weak.correct + EXCLUDED.correct,
 			  updated_at = now()`, uid, tag, d[0], d[1])
-	}
-
-	reviewTomorrow := 0
-	if g != "revenge" {
-		scheduled := map[string]bool{}
-		for _, wrong := range wrongs {
-			if wrong.WordID == "" || scheduled[wrong.WordID] {
-				continue
-			}
-			if h.scheduleReview(ctx, uid, wrong.WordID) {
-				scheduled[wrong.WordID] = true
-				reviewTomorrow++
+			if err != nil {
+				return nil, err
 			}
 		}
-	}
 
-	var stamped int
-	_ = h.pool.QueryRow(ctx, `
+		reviewTomorrow := 0
+		if g != "revenge" {
+			scheduled := map[string]bool{}
+			for _, wrong := range wrongs {
+				if wrong.WordID == "" || scheduled[wrong.WordID] {
+					continue
+				}
+				if _, err := review.ApplyWord(ctx, tx, uid, wrong.WordID, review.Fail, false); err != nil {
+					if err == pgx.ErrNoRows {
+						continue
+					}
+					return nil, err
+				} else {
+					scheduled[wrong.WordID] = true
+					reviewTomorrow++
+				}
+			}
+		}
+
+		var stamped int
+		if err := tx.QueryRow(ctx, `
 		SELECT count(DISTINCT game) FROM game_best
 		WHERE user_id=$1 AND dir_id=$2 AND medal<>''
-		  AND game IN ('listen','spell','sentence')`, uid, req.DirID).Scan(&stamped)
-	var today int
-	_ = h.pool.QueryRow(ctx, `
+		  AND game IN ('listen','spell','sentence')`, uid, req.DirID).Scan(&stamped); err != nil {
+			return nil, err
+		}
+		var today int
+		if err := tx.QueryRow(ctx, `
 		SELECT count(*) FROM game_round
 		WHERE user_id=$1 AND dir_id=$2 AND game<>'revenge' AND created_at::date=CURRENT_DATE`,
-		uid, req.DirID).Scan(&today)
-	weak := []map[string]any{}
-	rows, err := h.pool.Query(ctx, `
+			uid, req.DirID).Scan(&today); err != nil {
+			return nil, err
+		}
+		weak := []map[string]any{}
+		rows, err := tx.Query(ctx, `
 		SELECT tag, wrong, correct FROM game_weak
 		WHERE user_id=$1 AND wrong>0
 		ORDER BY (wrong-correct) DESC, wrong DESC LIMIT 8`, uid)
-	if err == nil {
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
 		for rows.Next() {
 			var tag string
 			var wrong, cor int
-			if rows.Scan(&tag, &wrong, &cor) == nil {
-				weak = append(weak, map[string]any{"tag": tag, "wrong": wrong, "correct": cor, "hp": maxInt(0, wrong-cor)})
+			if err := rows.Scan(&tag, &wrong, &cor); err != nil {
+				return nil, err
 			}
+			weak = append(weak, map[string]any{"tag": tag, "wrong": wrong, "correct": cor, "hp": maxInt(0, wrong-cor)})
 		}
-		rows.Close()
-	}
-
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"medal": medal, "is_best": isBest, "today_rounds": today,
-		"stamp": stamped >= 3, "review_tomorrow": reviewTomorrow, "weak": weak,
+		return map[string]any{"medal": medal, "is_best": isBest, "today_rounds": today, "stamp": stamped >= 3, "review_tomorrow": reviewTomorrow, "weak": weak}, rows.Err()
 	})
 }
 
@@ -1263,24 +1282,4 @@ func betterResult(medal string, correct, combo, avg int, curMedal string, curCor
 		return combo > curCombo
 	}
 	return avg > 0 && (curAvg == 0 || avg < curAvg)
-}
-
-func (h *Handler) scheduleReview(ctx context.Context, uid, wordID string) bool {
-	var exists bool
-	if err := h.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM word WHERE id=$1 AND user_id=$2)`, wordID, uid).Scan(&exists); err != nil || !exists {
-		return false
-	}
-	_, err := h.pool.Exec(ctx, `
-		INSERT INTO word_review_item (id, user_id, word_id, interval_days, due_date, last_result, error_count)
-		VALUES ($1,$2,$3,1,CURRENT_DATE+1,'fail',1)
-		ON CONFLICT (word_id) DO UPDATE SET
-		  interval_days=1, due_date=CURRENT_DATE+1, last_result='fail',
-		  error_count=word_review_item.error_count+1, updated_at=now()`,
-		ulid.MustNew(), uid, wordID)
-	if err != nil {
-		return false
-	}
-	_, _ = h.pool.Exec(ctx, `UPDATE word SET mastery='weak', updated_at=now() WHERE id=$1 AND user_id=$2`, wordID, uid)
-	return true
 }

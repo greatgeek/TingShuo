@@ -1,7 +1,6 @@
 package podcast
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/greatgeek/TingShuo/backend/pkg/llmclient"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -504,30 +504,7 @@ func chatOnce(ctx context.Context, user, model, think string) (string, error) {
 		return "", fmt.Errorf("LLM 返回 %d", resp.StatusCode)
 	}
 	var cb strings.Builder
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 256*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "[DONE]" {
-			break
-		}
-		var chunk struct {
-			Choices []struct {
-				Delta struct {
-					Content string `json:"content"`
-				} `json:"delta"`
-			} `json:"choices"`
-		}
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil || len(chunk.Choices) == 0 {
-			continue
-		}
-		cb.WriteString(chunk.Choices[0].Delta.Content)
-	}
-	if err := sc.Err(); err != nil {
+	if err := llmclient.ReadStream(resp.Body, func(text, _ string) error { cb.WriteString(text); return nil }); err != nil {
 		return "", err
 	}
 	content := strings.TrimSpace(cb.String())

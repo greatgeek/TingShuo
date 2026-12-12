@@ -3,7 +3,7 @@ package notebook
 import (
 	"sync"
 
-	"github.com/greatgeek/TingShuo/backend/internal/generate"
+	"github.com/greatgeek/TingShuo/backend/internal/jatext"
 )
 
 // wordRubyTokens 词级逐块振假名：kagome 只负责切块，读音以生词本存的 reading 为准
@@ -27,7 +27,7 @@ func wordRubyTokens(surface, reading string) [][]any {
 
 func buildWordRuby(surface, reading string) [][]any {
 	whole := splitOkurigana([]any{surface, reading})
-	toks := generate.BuildRubyTokens(surface)
+	toks := jatext.BuildRubyTokens(surface)
 	if len(toks) <= 1 {
 		return whole
 	}

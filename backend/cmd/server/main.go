@@ -5,9 +5,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -83,7 +85,9 @@ func run() error {
 	defer pool.Close()
 
 	// 上次进程残留的 running/pending 生成任务置 failed（上游连接随进程死亡不可恢复）
-	generate.CleanupStale(ctx, pool)
+	if err := generate.CleanupStale(ctx, pool); err != nil {
+		return err
+	}
 
 	store, err := storage.New(
 		mustEnv("S3_ENDPOINT"), mustEnv("S3_ACCESS_KEY"), mustEnv("S3_SECRET_KEY"),
@@ -105,7 +109,9 @@ func run() error {
 	jobH := generate.NewJobHandler(pool)
 	ttsH := tts.NewHandler(pool, store, azureTTS)
 	podH := podcast.NewHandler(pool, doubaopod.New(os.Getenv("DOUBAO_TTS_API_KEY")), store)
-	podH.StartWorker(ctx) // 长片一集要跑十几分钟，生成走后台任务，前端轮询进度
+	if err := podH.StartWorker(ctx); err != nil {
+		return err
+	}
 	favH := favorite.NewHandler(pool)
 	gameH := game.NewHandler(pool)
 	wordH := word.NewHandler(pool)
@@ -174,6 +180,7 @@ func run() error {
 			sec.Post("/picturebooks/{id}/hotspots/{hotspot_id}/collect", pbH.Collect)
 
 			sec.Get("/words/library", wordH.Library)
+			sec.Get("/words/library/stats", wordH.LibraryStats)
 			sec.Get("/words/origins", wordH.Origins)
 			sec.Get("/knowledge/search", knH.Search)
 			sec.Get("/knowledge/node", knH.Node)
@@ -303,6 +310,7 @@ func run() error {
 			sec.Get("/lessons", lessonH.List)
 			sec.Get("/lessons/{id}", lessonH.Get)
 			sec.Delete("/lessons/{id}", lessonH.Delete)
+			sec.Post("/lessons/{id}/restore", lessonH.Restore)
 			sec.Post("/lessons/{id}/materials", genH.Upload)
 
 			// 生成任务服务端化（部署文档 §4）：服务端持 Key 代生成，任务落 generation_job
@@ -312,6 +320,7 @@ func run() error {
 
 			sec.Post("/reviews", reviewH.Add)
 			sec.Get("/reviews/due", reviewH.Due)
+			sec.Get("/reviews/count", reviewH.Count)
 			sec.Get("/reviews/pool", reviewH.Pool)
 			sec.Post("/reviews/{id}/result", reviewH.SubmitResult)
 			sec.Post("/reviews/{id}/master", reviewH.Master)
@@ -347,7 +356,16 @@ func run() error {
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	fmt.Printf("TingShuo server 监听 %s\n", listen)
+	revision := "unknown"
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, v := range info.Settings {
+			if v.Key == "vcs.revision" {
+				revision = v.Value
+			}
+		}
+	}
+	slog.Info("server starting", "address", listen, "revision", revision)
+	defer slog.Info("server stopped", "revision", revision)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)

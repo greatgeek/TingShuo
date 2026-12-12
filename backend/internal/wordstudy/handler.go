@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
@@ -23,7 +22,6 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/review"
 	"github.com/greatgeek/TingShuo/backend/pkg/storage"
 	"github.com/greatgeek/TingShuo/backend/pkg/ttsclient"
-	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -64,20 +62,22 @@ func NewHandler(pool *pgxpool.Pool, azure *ttsclient.Client, store *storage.Clie
 // Status GET /word-study/status —— 首页背词卡片：新学候选数 + 今日到期数。
 func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 	userID := auth.FromContext(r.Context())
-	var fresh, due int
+	var fresh, due, total, sentences int
 	err := h.pool.QueryRow(r.Context(), `
 		SELECT
 			(SELECT count(*) FROM word w
 			 WHERE w.user_id = $1 AND NOT EXISTS
 			   (SELECT 1 FROM word_review_item c WHERE c.word_id = w.id)),
 			(SELECT count(*) FROM word_review_item
-			 WHERE user_id = $1 AND status = 'learning' AND due_date <= CURRENT_DATE)`,
-		userID).Scan(&fresh, &due)
+			 WHERE user_id = $1 AND status = 'learning' AND due_date <= CURRENT_DATE),
+		(SELECT count(*) FROM word WHERE user_id=$1),
+		(SELECT count(*) FROM review_item rv JOIN sentence s ON s.id=rv.sentence_id WHERE rv.user_id=$1 AND NOT rv.mastered AND rv.due_date <= CURRENT_DATE)`,
+		userID).Scan(&fresh, &due, &total, &sentences)
 	if err != nil {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"fresh": fresh, "due": due})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"fresh": fresh, "due": due, "word_count": total, "sentence_due": sentences})
 }
 
 // NewWords GET /word-study/new?limit=20 —— 新学：没有卡的最旧 N 词（先清旧账）。
@@ -105,10 +105,19 @@ func (h *Handler) NewWords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	items := scanWordRows(rows)
+	items, err := scanWordRows(rows)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	qm := parseMode(r.URL.Query().Get("mode"))
+	batch, err := loadQuizBatch(r.Context(), h.pool, userID, items, qm, false)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	for i := range items {
-		items[i].Quiz = buildQuiz(r.Context(), h.pool, userID, items[i], i, qm, false)
+		items[i].Quiz = buildQuiz(batch, items[i], i, qm, false)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"words": items, "mode": "new", "quiz_mode": string(qm)})
 }
@@ -155,9 +164,22 @@ func (h *Handler) DueWords(w http.ResponseWriter, r *http.Request) {
 		items = append(items, it)
 	}
 	qm := parseMode(r.URL.Query().Get("mode"))
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	base := make([]word, len(items))
+	for i := range items {
+		base[i] = items[i].word
+	}
+	batch, err := loadQuizBatch(r.Context(), h.pool, userID, base, qm, true)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	for i := range items {
 		// 到期复习：标准模式一场内交错四种题型，更接近真实提取
-		items[i].Quiz = buildQuiz(r.Context(), h.pool, userID, items[i].word, i, qm, true)
+		items[i].Quiz = buildQuiz(batch, items[i].word, i, qm, true)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"words": items, "mode": "due", "quiz_mode": string(qm)})
 }
@@ -184,11 +206,20 @@ func (h *Handler) DirQuiz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	items := scanWordRows(rows)
+	items, err := scanWordRows(rows)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	qm := parseMode(r.URL.Query().Get("mode"))
+	batch, err := loadQuizBatch(r.Context(), h.pool, userID, items, qm, true)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	for i := range items {
 		// 整目录测试同样交错出题，避免一版只有一种题型
-		items[i].Quiz = buildQuiz(r.Context(), h.pool, userID, items[i], i, qm, true)
+		items[i].Quiz = buildQuiz(batch, items[i], i, qm, true)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"words": items, "mode": "dir", "quiz_mode": string(qm), "dir_id": dirID,
@@ -311,6 +342,10 @@ func (h *Handler) NbSentences(w http.ResponseWriter, r *http.Request) {
 		it.Ruby = json.RawMessage(ruby)
 		items = append(items, it)
 	}
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "count": len(items)})
 }
 
@@ -326,17 +361,17 @@ type word struct {
 	Quiz       *Quiz   `json:"quiz"`        // 模式题型载荷（标准/听力）
 }
 
-func scanWordRows(rows pgx.Rows) []word {
+func scanWordRows(rows pgx.Rows) ([]word, error) {
 	items := []word{}
 	for rows.Next() {
 		var it word
 		if err := rows.Scan(&it.ID, &it.Surface, &it.Reading, &it.Pos, &it.Meaning,
 			&it.IsKey, &it.AudioID, &it.ErrorCount); err != nil {
-			continue
+			return nil, err
 		}
 		items = append(items, it)
 	}
-	return items
+	return items, rows.Err()
 }
 
 // Result POST /word-study/{word_id}/result {result:"pass"|"fail"}
@@ -360,86 +395,15 @@ func (h *Handler) Result(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 归属校验
-	var exists bool
-	if err := h.pool.QueryRow(r.Context(),
-		`SELECT EXISTS (SELECT 1 FROM word WHERE id = $1 AND user_id = $2)`,
-		wordID, userID).Scan(&exists); err != nil || !exists {
-		httpx.Err(w, httpx.NotFound("生词不存在或不属于当前用户"))
-		return
-	}
-
-	var curInterval int
-	err := h.pool.QueryRow(r.Context(),
-		`SELECT interval_days FROM word_review_item WHERE word_id = $1`, wordID).
-		Scan(&curInterval)
-	hasCard := err == nil
-
-	interval, dueDate, errDelta := review.ApplyResult(curInterval, req.Result, time.Now())
-	// 弱通过：点了语境提示又答对 → 间隔不增长、不计错次、不 mastered。
-	// 提示是脚手架不是捷径：用提示换不来调度收益，但也不重罚。
-	weakPass := req.Result == review.Pass && req.HintUsed && hasCard
-	if weakPass {
-		interval, errDelta = curInterval, 0
-		dueDate = time.Now().AddDate(0, 0, curInterval)
-	}
-	if !hasCard {
-		// 新学建卡：首次固定 interval=1、明天到期（与句子复习入池口径一致）；
-		// interval_days 记 1，下次答对 ×2=2 天起步
-		interval = 1
-		dueDate = time.Now().AddDate(0, 0, 1)
-	}
-	mastered := req.Result == review.Pass && !weakPass && interval >= review.MaxIntervalDays
-
-	// 单语句 upsert：连点/并发提交同一词时，第二个请求不会撞 word_id 唯一约束 500
-	_, err = h.pool.Exec(r.Context(), `
-		INSERT INTO word_review_item
-			(id, user_id, word_id, interval_days, due_date, last_result, error_count)
-		VALUES ($1, $2, $3, $4, $5::date, $6, $7)
-		ON CONFLICT (word_id) DO UPDATE SET
-			interval_days = EXCLUDED.interval_days,
-			due_date = EXCLUDED.due_date,
-			last_result = EXCLUDED.last_result,
-			error_count = word_review_item.error_count + EXCLUDED.error_count,
-			status = CASE WHEN $8 THEN 'mastered' ELSE word_review_item.status END,
-			updated_at = now()`,
-		ulid.MustNew(), userID, wordID, interval,
-		dueDate.Format("2006-01-02"), string(req.Result), errDelta, mastered)
-	if err != nil {
-		httpx.Err(w, httpx.Internal("更新背词状态失败: "+err.Error()))
-		return
-	}
-
-	// 轮换状态尽力而为：写失败只影响下次是否换句，不影响本次成绩
-	if k := strings.TrimSpace(req.SentKey); k != "" && len([]rune(k)) <= 100 {
-		_, _ = h.pool.Exec(r.Context(), `
-			INSERT INTO word_quiz_state (word_id, last_sent, updated_at)
-			VALUES ($1, $2, now())
-			ON CONFLICT (word_id) DO UPDATE
-			  SET last_sent = EXCLUDED.last_sent, updated_at = now()`,
-			wordID, k)
-	}
-
-	// mastery 联动：答错标 weak、掌握标 learned，其余保持不变
-	// （'key' = 重点词是词单语义，背词轨道不碰）
-	var mastery string
-	if req.Result == review.Fail {
-		mastery = "weak"
-	} else if hasCard && !weakPass && interval >= review.MaxIntervalDays {
-		mastery = "learned"
-	}
-	if mastery != "" {
-		if _, err := h.pool.Exec(r.Context(),
-			`UPDATE word SET mastery = $2, updated_at = now() WHERE id = $1`,
-			wordID, mastery); err != nil {
-			httpx.Err(w, httpx.Internal(err.Error()))
-			return
+	review.Submit(w, r, h.pool, userID, "word:"+wordID, req, func(tx pgx.Tx) (map[string]any, error) {
+		n, err := review.ApplyWord(r.Context(), tx, userID, wordID, req.Result, req.HintUsed)
+		if err != nil {
+			return nil, err
 		}
-	}
-
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"word_id": wordID, "interval_days": interval,
-		"due_date": dueDate.Format("2006-01-02"), "result": string(req.Result),
-		"hint_used": req.HintUsed, "weak_pass": weakPass,
+		if k := strings.TrimSpace(req.SentKey); k != "" && len([]rune(k)) <= 100 {
+			_, err = tx.Exec(r.Context(), `INSERT INTO word_quiz_state(word_id,last_sent) VALUES($1,$2)
+				ON CONFLICT(word_id) DO UPDATE SET last_sent=excluded.last_sent,updated_at=now()`, wordID, k)
+		}
+		return map[string]any{"word_id": wordID, "interval_days": n.Days, "due_date": n.Due, "result": req.Result, "hint_used": req.HintUsed, "weak_pass": n.WeakPass}, err
 	})
 }

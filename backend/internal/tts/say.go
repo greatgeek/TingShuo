@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
-	"github.com/greatgeek/TingShuo/backend/internal/generate"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
+	"github.com/greatgeek/TingShuo/backend/internal/jatext"
 	"github.com/greatgeek/TingShuo/backend/pkg/storage"
 	"github.com/greatgeek/TingShuo/backend/pkg/ttsclient"
 )
@@ -53,7 +53,7 @@ func (h *Handler) Say(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 中文音色就是来合成中文的；日语音色仍拒中文（避免串味坏音频落缓存）
-	if req.Voice == "Nanami" && generate.HasSimplifiedChinese(req.Text) {
+	if req.Voice == "Nanami" && jatext.HasSimplifiedChinese(req.Text) {
 		httpx.Err(w, httpx.BadRequest("TEXT_NOT_JA", "文本含中文，拒绝合成"))
 		return
 	}

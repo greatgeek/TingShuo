@@ -906,7 +906,7 @@ func (a *app) pickClips(ctx context.Context, group []point, results []*PointResu
   『百人一首』『百発百中』『一石二鳥』这类固定词、专名、成语里的数字不算，「百」单独出现也不算；
 - 语法点只是整课概念说明（如「日语中的主语」）时，候选都不贴切就一条都不选。宁缺毋滥。
 
-`)
+`, a.pickCount)
 	for n, i := range idxs {
 		p := group[i]
 		r := results[i]

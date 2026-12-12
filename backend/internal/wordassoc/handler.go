@@ -17,8 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
-	"github.com/greatgeek/TingShuo/backend/internal/generate"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
+	"github.com/greatgeek/TingShuo/backend/internal/jatext"
 	"github.com/greatgeek/TingShuo/backend/pkg/llmclient"
 	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
 )
@@ -218,7 +218,7 @@ func pruneInvalid(g *assocGroups) bool {
 	for _, group := range []*[]assocItem{&g.Synonyms, &g.Antonyms, &g.Related} {
 		kept := (*group)[:0]
 		for _, it := range *group {
-			if !generate.IsJapaneseWord(it.Surface) {
+			if !jatext.IsJapaneseWord(it.Surface) {
 				changed = true
 				continue
 			}
@@ -240,7 +240,7 @@ func healCache(g *assocGroups) bool {
 // correctReading 用词典修正大模型漏读的读音（家電店 かいてん→かでんてん）；
 // 词典无法确证时保留原读音。
 func correctReading(surface, reading string) string {
-	return generate.CorrectReading(surface, reading)
+	return jatext.CorrectReading(surface, reading)
 }
 
 // correctGroupReadings 校正三组词条的读音，返回是否有改动。
@@ -379,7 +379,7 @@ func sanitizeItems(src []assocItem, sourceSurface string, seen map[string]bool, 
 		r := strings.TrimSpace(it.Reading)
 		m := strings.TrimSpace(it.Meaning)
 		if s == "" || s == sourceSurface || runeLen(s) > 20 || !hasJapanese(s) ||
-			!generate.IsJapaneseWord(s) {
+			!jatext.IsJapaneseWord(s) {
 			continue
 		}
 		if r == "" {

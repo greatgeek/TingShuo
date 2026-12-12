@@ -8,7 +8,7 @@ package wordstudy
 import (
 	"context"
 	"encoding/json"
-	"math/rand"
+	"math/rand/v2"
 	"net/url"
 	"regexp"
 	"strings"
@@ -398,10 +398,63 @@ func kanaReading(s string) string {
 	return string(rs)
 }
 
-// pickSentences 挖空素材：生词本句优先（有翻译、导入质检过），回退课程句，
-// 再回退带中文翻译与音频的原声片段。返回一批候选而不是单条。
-func pickSentences(ctx context.Context, pool *pgxpool.Pool, userID string, w word, target string) []sentRow {
-	rows, err := pool.Query(ctx, `
+type quizBatch struct {
+	seed               uint64
+	sentences, phrases map[string][]sentRow
+	last               map[string]string
+	meanings, surfaces []string
+}
+
+// 一次请求至多三次补充查询。只给可能出挖空题的词取语境。
+func loadQuizBatch(ctx context.Context, pool *pgxpool.Pool, userID string, items []word, mode Mode, mix bool) (*quizBatch, error) {
+	b := &quizBatch{seed: rand.Uint64(), sentences: map[string][]sentRow{}, phrases: map[string][]sentRow{}, last: map[string]string{}}
+	if len(items) == 0 {
+		return b, nil
+	}
+	// 按用户随机抽取两组互异候选。每题再独立抽样并洗牌。
+	err := pool.QueryRow(ctx, `WITH vocab AS (SELECT surface,meaning FROM word WHERE user_id=$1)
+		SELECT ARRAY(SELECT v FROM (SELECT DISTINCT meaning v FROM vocab WHERE meaning<>'') m ORDER BY random() LIMIT 128),
+		ARRAY(SELECT v FROM (SELECT DISTINCT surface v FROM vocab WHERE surface<>'') s ORDER BY random() LIMIT 128)`, userID).Scan(&b.meanings, &b.surfaces)
+	if err != nil {
+		return nil, err
+	}
+	var ids, targets []string
+	for i, w := range items {
+		if mode != ModeListening && (!mix || (mixType(i) != qClozePick && mixType(i) != qClozeType)) {
+			continue
+		}
+		if target := clozeTarget(w); target != "" {
+			ids = append(ids, w.ID)
+			targets = append(targets, target)
+		}
+	}
+	if len(ids) == 0 {
+		return b, nil
+	}
+	rows, err := pool.Query(ctx, `SELECT x.id,x.target,p.payload,coalesce(q.last_sent,'')
+		FROM unnest($1::text[],$2::text[]) AS x(id,target)
+		LEFT JOIN word_phrase p ON p.word_id=x.id LEFT JOIN word_quiz_state q ON q.word_id=x.id`, ids, targets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, target, last string
+		var payload []byte
+		if err := rows.Scan(&id, &target, &payload, &last); err != nil {
+			return nil, err
+		}
+		b.last[id] = last
+		if payload != nil {
+			b.phrases[id] = pickPhrases(payload, target)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// LIMIT 在 LATERAL 内，每词独立选取教材、课程、原声候选。
+	rows, err = pool.Query(ctx, `SELECT x.id,candidates.* FROM unnest($1::text[],$3::text[]) AS x(id,target)
+		CROSS JOIN LATERAL (
 		SELECT src, sent_key, text, ruby_tokens, translation, audio_id, clip_tokens, clip_audio FROM (
 			SELECT '1nb' AS src, 'nb:' || s.id AS sent_key, s.text,
 			       COALESCE(s.ruby_tokens, '[]'::jsonb) AS ruby_tokens, s.translation,
@@ -409,8 +462,8 @@ func pickSentences(ctx context.Context, pool *pgxpool.Pool, userID string, w wor
 			FROM notebook_sentence s
 			JOIN notebook_word nw ON nw.id = s.notebook_word_id
 			JOIN notebook nb     ON nb.id = nw.notebook_id
-			WHERE nw.word_id = $1 AND nb.user_id = $2
-			  AND s.translation IS NOT NULL AND s.text LIKE '%' || $3 || '%'
+			WHERE nw.word_id = x.id AND nb.user_id = $2
+			  AND s.translation IS NOT NULL AND s.text LIKE '%' || x.target || '%'
 			  AND char_length(s.text) BETWEEN 6 AND 40
 			  AND s.text !~ '[〜~…○□?？]' -- 句式占位符句子念出来不明所以，不出听力题
 			UNION ALL
@@ -423,8 +476,8 @@ func pickSentences(ctx context.Context, pool *pgxpool.Pool, userID string, w wor
 				WHERE aa.sentence_id = s.id AND aa.status = 'ready'
 				ORDER BY (aa.rate = 1.0) DESC LIMIT 1
 			) a ON true
-			WHERE ws.word_id = $1
-			  AND s.translation IS NOT NULL AND s.text LIKE '%' || $3 || '%'
+			WHERE ws.word_id = x.id
+			  AND s.translation IS NOT NULL AND s.text LIKE '%' || x.target || '%'
 			  AND char_length(s.text) BETWEEN 6 AND 40
 			  AND s.text !~ '[〜~…○□?？]'
 			UNION ALL
@@ -432,26 +485,27 @@ func pickSentences(ctx context.Context, pool *pgxpool.Pool, userID string, w wor
 			       NULL::text, COALESCE(c.tokens, '[]'::jsonb), c.audio_url
 			FROM word w
 			JOIN word_clip c ON c.word_key = word_clip_key(w.surface, w.reading)
-			WHERE w.id = $1 AND w.user_id = $2
-			  AND c.match_text = $3
+			WHERE w.id = x.id AND w.user_id = $2
+			  AND c.match_text = x.target
 			  AND c.zh_source = 'llm'
 			  AND c.text_zh IS NOT NULL AND btrim(c.text_zh) <> ''
 			  AND char_length(c.text_ja) BETWEEN 6 AND 40
 			  AND c.text_ja !~ '[〜~…○□?？]'
 			  AND c.audio_url <> ''
-		) q ORDER BY src, sent_key LIMIT 12`, w.ID, userID, target)
+		) q ORDER BY src, sent_key LIMIT 12) candidates ORDER BY x.id,src,sent_key`, ids, userID, targets)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
-	out := []sentRow{}
-	seen := map[string]bool{}
+
+	seen := map[[2]string]bool{}
 	for rows.Next() {
+		var id string
 		var r sentRow
 		var ruby, clipTokens []byte
-		if err := rows.Scan(&r.Src, &r.Key, &r.Text, &ruby, &r.Trans, &r.Audio,
+		if err := rows.Scan(&id, &r.Src, &r.Key, &r.Text, &ruby, &r.Trans, &r.Audio,
 			&clipTokens, &r.ClipAudio); err != nil {
-			continue
+			return nil, err
 		}
 		r.Ruby = json.RawMessage(ruby)
 		if r.Src == "3wc" {
@@ -460,23 +514,18 @@ func pickSentences(ctx context.Context, pool *pgxpool.Pool, userID string, w wor
 				continue
 			}
 		}
-		if seen[r.Text] {
+		if seen[[2]string{id, r.Text}] {
 			continue
 		}
-		seen[r.Text] = true
-		out = append(out, r)
+		seen[[2]string{id, r.Text}] = true
+		b.sentences[id] = append(b.sentences[id], r)
 	}
-	return out
+	return b, rows.Err()
 }
 
 // pickPhrases 取 word_phrase 里 LLM 生成的短词组（动宾等常用搭配），
 // 给只有长句的词补一个简单语境。只保留含目标词且有译文的条目。
-func pickPhrases(ctx context.Context, pool *pgxpool.Pool, wordID, target string) []sentRow {
-	var payload []byte
-	if err := pool.QueryRow(ctx,
-		`SELECT payload FROM word_phrase WHERE word_id = $1`, wordID).Scan(&payload); err != nil {
-		return nil
-	}
+func pickPhrases(payload []byte, target string) []sentRow {
 	var items []struct {
 		Text        string          `json:"text"`
 		Translation string          `json:"translation"`
@@ -500,38 +549,18 @@ func pickPhrases(ctx context.Context, pool *pgxpool.Pool, wordID, target string)
 	return out
 }
 
-// lastSentence 上次答完时记录的例句 key；没记录返回空串。
-func lastSentence(ctx context.Context, pool *pgxpool.Pool, wordID string) string {
-	var key string
-	if err := pool.QueryRow(ctx,
-		`SELECT last_sent FROM word_quiz_state WHERE word_id = $1`, wordID).Scan(&key); err != nil {
-		return ""
-	}
-	return key
-}
-
-// distractors 随机取 n 个互异干扰项（exclude 之外、非空）。
-func distractors(ctx context.Context, pool *pgxpool.Pool, userID, col, exclude string, n int) []string {
-	if col != "meaning" && col != "surface" {
-		return nil
-	}
-	rows, err := pool.Query(ctx, `
-		SELECT `+col+` FROM word
-		WHERE user_id = $1 AND `+col+` IS NOT NULL AND `+col+` <> $2 AND `+col+` <> ''
-		ORDER BY random() LIMIT $3`, userID, exclude, n)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	out := []string{}
-	seen := map[string]bool{exclude: true}
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil || seen[v] {
-			continue
+// pool 已在 SQL 中去重。局部 Fisher-Yates，排除正解且不改变共享候选。
+func distractors(rng *rand.Rand, pool []string, exclude string, n int) []string {
+	values := append([]string(nil), pool...)
+	out := make([]string, 0, n)
+	for len(values) > 0 && len(out) < n {
+		i := rng.IntN(len(values))
+		v := values[i]
+		values[i] = values[len(values)-1]
+		values = values[:len(values)-1]
+		if v != exclude && v != "" {
+			out = append(out, v)
 		}
-		seen[v] = true
-		out = append(out, v)
 	}
 	return out
 }
@@ -539,21 +568,22 @@ func distractors(ctx context.Context, pool *pgxpool.Pool, userID, col, exclude s
 // buildQuiz 按模式与序号轮换题型；素材不齐就降级，绝不硬凑坏卡。
 // mix=true 用于到期复习/整目录测试：标准模式一场内交错四种题型；
 // 新词首学传 false，保持认词/听音两种温和题型。
-func buildQuiz(ctx context.Context, pool *pgxpool.Pool, userID string, w word, idx int, mode Mode, mix bool) *Quiz {
+func buildQuiz(b *quizBatch, w word, idx int, mode Mode, mix bool) *Quiz {
+	rng := rand.New(rand.NewPCG(b.seed, uint64(idx)))
 	if mode == ModeListening {
-		if q := buildListening(ctx, pool, userID, w, idx); q != nil {
+		if q := buildListening(rng, b, w, idx); q != nil {
 			return q
 		}
 	}
-	return buildStandard(ctx, pool, userID, w, idx, mix)
+	return buildStandard(rng, b, w, idx, mix)
 }
 
-func buildStandard(ctx context.Context, pool *pgxpool.Pool, userID string, w word, idx int, mix bool) *Quiz {
+func buildStandard(rng *rand.Rand, b *quizBatch, w word, idx int, mix bool) *Quiz {
 	want := qPickMean
 	if mix {
 		want = mixType(idx)
 		if want == qClozePick || want == qClozeType {
-			if q := buildCloze(ctx, pool, userID, w, want == qClozePick); q != nil {
+			if q := buildCloze(rng, b, w, want == qClozePick); q != nil {
 				return q
 			}
 			// 没句可挖：按奇偶退到认词/听音，保证每词都有题
@@ -565,7 +595,7 @@ func buildStandard(ctx context.Context, pool *pgxpool.Pool, userID string, w wor
 	} else if idx%2 == 1 && !patternWord(w.Surface) {
 		want = qHearMean
 	}
-	return buildMeaning(ctx, pool, userID, w, want)
+	return buildMeaning(rng, b, w, want)
 }
 
 // mixType 一场测试内的交错顺序：看词选义 → 挖空选词 → 听词选义 → 挖空输入。
@@ -573,7 +603,7 @@ func mixType(idx int) quizType {
 	return []quizType{qPickMean, qClozePick, qHearMean, qClozeType}[idx%4]
 }
 
-func buildMeaning(ctx context.Context, pool *pgxpool.Pool, userID string, w word, want quizType) *Quiz {
+func buildMeaning(rng *rand.Rand, b *quizBatch, w word, want quizType) *Quiz {
 	meaning := ""
 	if w.Meaning != nil {
 		meaning = *w.Meaning
@@ -585,12 +615,12 @@ func buildMeaning(ctx context.Context, pool *pgxpool.Pool, userID string, w word
 	if want == qHearMean && patternWord(w.Surface) {
 		want = qPickMean
 	}
-	ds := distractors(ctx, pool, userID, "meaning", meaning, 3)
+	ds := distractors(rng, b.meanings, meaning, 3)
 	if len(ds) < 3 {
 		return &Quiz{Type: qFlip, Hint: nil}
 	}
 	opts := append(ds, meaning)
-	rand.Shuffle(len(opts), func(i, j int) { opts[i], opts[j] = opts[j], opts[i] })
+	rng.Shuffle(len(opts), func(i, j int) { opts[i], opts[j] = opts[j], opts[i] })
 	at := 0
 	for i, o := range opts {
 		if o == meaning {
@@ -602,12 +632,12 @@ func buildMeaning(ctx context.Context, pool *pgxpool.Pool, userID string, w word
 
 // buildListening 听力模式：句式条目挖"句式部分"（〜さんのおかげです → さんのおかげです）；
 // 占位符原句已被 SQL 排除，只有补出来的具体句会被选中；没句返回 nil 由调用方退标准通道。
-func buildListening(ctx context.Context, pool *pgxpool.Pool, userID string, w word, idx int) *Quiz {
+func buildListening(rng *rand.Rand, b *quizBatch, w word, idx int) *Quiz {
 	target := clozeTarget(w)
 	if target == "" {
 		return nil
 	}
-	return buildCloze(ctx, pool, userID, w, idx%2 == 0)
+	return buildCloze(rng, b, w, idx%2 == 0)
 }
 
 func clozeTarget(w word) string {
@@ -622,7 +652,7 @@ func clozeTarget(w word) string {
 // （保证挖空位置准确）；同档内按简洁程度取舍：≤16 字教材句 → ≤24 字教材句
 // → word_phrase 的 LLM 短词组（动宾等常用搭配）→ 长教材句；都没有才用原声
 // 兜底。同档同来源的多句轮换避开上次用过的那句，质量绝不为换句而降级。
-func buildCloze(ctx context.Context, pool *pgxpool.Pool, userID string, w word, wantPick bool) *Quiz {
+func buildCloze(rng *rand.Rand, b *quizBatch, w word, wantPick bool) *Quiz {
 	target := clozeTarget(w)
 	if target == "" {
 		return nil
@@ -642,14 +672,14 @@ func buildCloze(ctx context.Context, pool *pgxpool.Pool, userID string, w word, 
 		}
 		*dst = append(*dst, cand{sr, tokens, sc})
 	}
-	for _, sr := range pickSentences(ctx, pool, userID, w, target) {
+	for _, sr := range b.sentences[w.ID] {
 		if sr.Src == "3wc" {
 			add(sr, &clips)
 		} else {
 			add(sr, &textbook)
 		}
 	}
-	for _, sr := range pickPhrases(ctx, pool, w.ID, target) {
+	for _, sr := range b.phrases[w.ID] {
 		add(sr, &phrases)
 	}
 
@@ -698,7 +728,7 @@ func buildCloze(ctx context.Context, pool *pgxpool.Pool, userID string, w word, 
 	}
 	pick := best[0]
 	if len(best) > 1 {
-		if last := lastSentence(ctx, pool, w.ID); last != "" {
+		if last := b.last[w.ID]; last != "" {
 			for i := range best {
 				if best[i].row.Key == last {
 					pick = best[(i+1)%len(best)]
@@ -734,13 +764,13 @@ func buildCloze(ctx context.Context, pool *pgxpool.Pool, userID string, w word, 
 		q.Type = qClozeType
 		return q
 	}
-	ds := distractors(ctx, pool, userID, "surface", w.Surface, 3)
+	ds := distractors(rng, b.surfaces, w.Surface, 3)
 	if len(ds) < 3 {
 		q.Type = qClozeType
 		return q
 	}
 	opts := append(ds, w.Surface)
-	rand.Shuffle(len(opts), func(i, j int) { opts[i], opts[j] = opts[j], opts[i] })
+	rng.Shuffle(len(opts), func(i, j int) { opts[i], opts[j] = opts[j], opts[i] })
 	at := 0
 	for i, o := range opts {
 		if o == w.Surface {

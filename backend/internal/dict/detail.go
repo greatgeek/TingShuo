@@ -22,8 +22,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
-	"github.com/greatgeek/TingShuo/backend/internal/generate"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
+	"github.com/greatgeek/TingShuo/backend/internal/jatext"
 	"github.com/greatgeek/TingShuo/backend/pkg/llmclient"
 	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
 )
@@ -816,7 +816,7 @@ func sanitizeExamples(src []zhExample) []zhExample {
 			continue
 		}
 		seen[jp] = true
-		out = append(out, zhExample{Jp: jp, Zh: zh, Ruby: generate.BuildRubyTokens(jp)})
+		out = append(out, zhExample{Jp: jp, Zh: zh, Ruby: jatext.BuildRubyTokens(jp)})
 		if len(out) >= 3 {
 			break
 		}

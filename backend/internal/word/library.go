@@ -10,6 +10,23 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
 )
 
+const libraryFilter = `
+		WHERE w.user_id = $1
+		  AND ($2 = '' OR w.surface ILIKE '%' || $2 || '%'
+		       OR w.reading ILIKE '%' || $2 || '%' OR w.meaning ILIKE '%' || $2 || '%')`
+
+// LibraryStats 只统计单词，无需关联课程或按最近出现日期排序。
+func (h *Handler) LibraryStats(w http.ResponseWriter, r *http.Request) {
+	var count int64
+	err := h.pool.QueryRow(r.Context(), "SELECT COUNT(*) FROM word w"+libraryFilter,
+		auth.FromContext(r.Context()), r.URL.Query().Get("q")).Scan(&count)
+	if err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]int64{"count": count})
+}
+
 // Library 生词库列表。q 可选：模糊匹配 surface/reading/meaning。
 func (h *Handler) Library(w http.ResponseWriter, r *http.Request) {
 	userID := auth.FromContext(r.Context())
@@ -23,10 +40,7 @@ func (h *Handler) Library(w http.ResponseWriter, r *http.Request) {
 		       to_char(MAX(l.lesson_date), 'YYYY-MM-DD')
 		FROM word w
 		LEFT JOIN lesson_word lw ON lw.word_id = w.id
-		LEFT JOIN daily_lesson l ON l.id = lw.lesson_id
-		WHERE w.user_id = $1
-		  AND ($2 = '' OR w.surface ILIKE '%' || $2 || '%'
-		       OR w.reading ILIKE '%' || $2 || '%' OR w.meaning ILIKE '%' || $2 || '%')
+		LEFT JOIN daily_lesson l ON l.id = lw.lesson_id`+libraryFilter+`
 		GROUP BY w.id
 		ORDER BY MAX(l.lesson_date) DESC NULLS LAST, w.created_at DESC`,
 		userID, q)
@@ -57,6 +71,10 @@ func (h *Handler) Library(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "count": len(items)})
 }

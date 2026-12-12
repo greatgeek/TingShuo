@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -167,20 +168,32 @@ func (c *Client) session(ctx context.Context, speakers [2]string, lines []Line, 
 		return nil, fmt.Errorf("播客返回 %d", resp.StatusCode)
 	}
 
+	return readRounds(resp.Body, len(lines), onRound)
+}
+
+func readRounds(r io.Reader, want int, onRound func(int)) ([][]byte, error) {
 	var (
 		bufs []*bytes.Buffer
 		cur  *bytes.Buffer
 	)
-	sc := bufio.NewScanner(resp.Body)
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1024*1024), 8*1024*1024)
 	for sc.Scan() {
 		line := sc.Text()
 		if strings.HasPrefix(line, "event:") {
 			switch strings.TrimSpace(strings.TrimPrefix(line, "event:")) {
+			case "error":
+				return nil, fmt.Errorf("播客流错误")
 			case "360":
+				if cur != nil {
+					return nil, io.ErrUnexpectedEOF
+				}
 				cur = &bytes.Buffer{}
 				bufs = append(bufs, cur)
 			case "362":
+				if cur == nil || cur.Len() == 0 {
+					return nil, fmt.Errorf("播客轮次不完整")
+				}
 				if onRound != nil && len(bufs) > 0 {
 					onRound(len(bufs) - 1)
 				}
@@ -188,24 +201,32 @@ func (c *Client) session(ctx context.Context, speakers [2]string, lines []Line, 
 			}
 			continue
 		}
-		if !strings.HasPrefix(line, "data:") || cur == nil {
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
 		var ev struct {
-			Code int    `json:"code"`
-			Msg  string `json:"message"`
-			Data string `json:"data"`
+			Code int             `json:"code"`
+			Msg  string          `json:"message"`
+			Data json.RawMessage `json:"data"`
 		}
-		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data:")), &ev); err != nil {
-			continue
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "[DONE]" {
+			break
+		}
+		if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+			return nil, err
 		}
 		if ev.Code != 0 && ev.Code != 20000000 {
 			return nil, fmt.Errorf("播客事件错误 code=%d %s", ev.Code, ev.Msg)
 		}
-		if ev.Data == "" {
+		if cur == nil || len(ev.Data) == 0 {
 			continue
 		}
-		raw, err := base64.StdEncoding.DecodeString(ev.Data)
+		var audio string
+		if err := json.Unmarshal(ev.Data, &audio); err != nil {
+			return nil, err
+		}
+		raw, err := base64.StdEncoding.DecodeString(audio)
 		if err != nil {
 			return nil, fmt.Errorf("音频 base64 解码失败: %w", err)
 		}
@@ -215,6 +236,9 @@ func (c *Client) session(ctx context.Context, speakers [2]string, lines []Line, 
 		return nil, err
 	}
 
+	if cur != nil {
+		return nil, io.ErrUnexpectedEOF
+	}
 	rounds := make([][]byte, 0, len(bufs))
 	for i, b := range bufs {
 		if b.Len() == 0 {
@@ -222,8 +246,8 @@ func (c *Client) session(ctx context.Context, speakers [2]string, lines []Line, 
 		}
 		rounds = append(rounds, bytes.Clone(b.Bytes()))
 	}
-	if len(rounds) != len(lines) {
-		return nil, fmt.Errorf("轮次数 %d 与脚本行数 %d 不一致", len(rounds), len(lines))
+	if len(rounds) != want {
+		return nil, fmt.Errorf("轮次数 %d 与脚本行数 %d 不一致", len(rounds), want)
 	}
 	return rounds, nil
 }

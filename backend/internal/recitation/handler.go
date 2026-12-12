@@ -12,8 +12,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
-	"github.com/greatgeek/TingShuo/backend/internal/generate"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
+	"github.com/greatgeek/TingShuo/backend/internal/jatext"
 	"github.com/greatgeek/TingShuo/backend/pkg/storage"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -181,7 +181,7 @@ func (h *Handler) Reading(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, httpx.BadRequest("BAD_TEXT", "文本为空或过长"))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"reading": generate.Reading(text)})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"reading": jatext.Reading(text)})
 }
 
 type progressReq struct {

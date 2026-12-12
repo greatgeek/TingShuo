@@ -280,3 +280,37 @@ func TestKanaReading(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchAssembly(t *testing.T) {
+	meaning := "今天"
+	w := word{ID: "w1", Surface: "今日", Meaning: &meaning}
+	b := &quizBatch{meanings: []string{"今天", "昨天", "明天", "今年"}}
+	for i := 0; i < 20; i++ {
+		q := buildQuiz(b, w, i, ModeStandard, false)
+		if len(q.Options) != 4 || q.Options[q.Answer] != meaning || i%2 == 1 && q.Type != qHearMean || i%2 == 0 && q.Type != qPickMean {
+			t.Fatalf("%+v", q)
+		}
+	}
+	b.meanings = b.meanings[:3]
+	if q := buildQuiz(b, w, 0, ModeListening, true); q.Type != qFlip {
+		t.Fatal(q.Type)
+	}
+}
+
+func TestBatchClozeRotation(t *testing.T) {
+	w := word{ID: "w", Surface: "駅"}
+	b := &quizBatch{surfaces: []string{"駅", "学校", "先生", "東京"}, last: map[string]string{"w": "nb:1"},
+		sentences: map[string][]sentRow{"w": {
+			{Src: "1nb", Key: "nb:1", Text: "駅に行く", Ruby: json.RawMessage(`[["駅","えき"],["に行く",null]]`)},
+			{Src: "1nb", Key: "nb:2", Text: "駅で待つ", Ruby: json.RawMessage(`[["駅","えき"],["で待つ",null]]`)},
+		}}}
+	for i, want := range []quizType{qClozePick, qClozeType} {
+		q := buildQuiz(b, w, i, ModeListening, true)
+		if q.Type != want || q.SentKey != "nb:2" {
+			t.Fatal(q)
+		}
+		if i == 0 && q.Options[q.Answer] != w.Surface {
+			t.Fatal(q)
+		}
+	}
+}
