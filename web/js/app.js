@@ -74,8 +74,37 @@ function histOwn() {
   const s = history.state;
   return !!(s && s.tsSid === HIST_SID);
 }
-function applyScreen(name) {
+function registerScreen(name, replace = false) {
+  if (replace) history.replaceState(histState(name), '', location.href);
+  else history.pushState(histState(name), '', location.href);
+  // 仅接管有滚动记忆的条目，防止浏览器先在旧内容上复位。
+  if ('scrollRestoration' in history) history.scrollRestoration = SCROLL_SCREENS.has(name) ? 'manual' : 'auto';
+}
+// 列表等页面只在回退时复位。语法同屏切换和课文播放器仍使用各自的定位逻辑。
+const SCREEN_Y = new Map();
+const SCROLL_SCREENS = new Set(['home', 'library', 'learn', 'notebook', 'nbres', 'recite',
+  'grammar', 'picturebook', 'study', 'game', 'dict', 'knowledge']);
+let scrollRequest = 0;
+for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+  addEventListener(event, () => { scrollRequest++; }, { passive: true, capture: true });
+}
+function restoreScreenScroll(name, request) {
+  const y = SCREEN_Y.get(name);
+  if (y == null) return;
+  let frames = 60;
+  function restore() {
+    if (request !== scrollRequest || CUR_SCREEN !== name) return;
+    const max = document.documentElement.scrollHeight - innerHeight;
+    if (max < y && --frames > 0) { requestAnimationFrame(restore); return; }
+    window.scrollTo(0, y);
+    if (name === 'notebook') nbHeadReset();
+  }
+  requestAnimationFrame(restore);
+}
+function applyScreen(name, returning = false) {
+  const request = ++scrollRequest;
   if (CUR_SCREEN !== name) {
+    if (SCROLL_SCREENS.has(CUR_SCREEN)) SCREEN_Y.set(CUR_SCREEN, Math.max(0, window.scrollY));
     clipStopAll();
     stopPlay();
     if (LPOD) lpodClose();
@@ -88,14 +117,25 @@ function applyScreen(name) {
   if (CUR_SCREEN === 'listen-play' && name !== 'listen-play') lisLeave();
   if (CUR_SCREEN === 'train' && name !== 'train') trainLeave();
   if (CUR_SCREEN === 'pb-reader' && name !== 'pb-reader') pbLeaveReader();
-  if (name === 'picturebook') setTimeout(() => { if (CUR_SCREEN === 'picturebook') pbLoadShelf(); }, 0);
   assocClose(); // 联想悬浮卡片不属于任何屏，切屏时收起
   CUR_SCREEN = name;
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
   $('sc-' + name).classList.add('on');
   if (name === 'notebook') nbHeadReset();
+  // 从问AI/查词返回课文本：恢复上次模式和底部播放器，而不是留下空壳页面
+  if (name === 'recite-play' && REC) {
+    setRecMode(REC_MODE);
+    if (REC_RETURN_SCROLL != null) {
+      const y = REC_RETURN_SCROLL;
+      REC_RETURN_SCROLL = null;
+      requestAnimationFrame(() => window.scrollTo(0, y));
+    }
+  }
   stOnScreen(name);
   updateBackBtn();
+  // 书架每次进入都会重新请求，旧卡片的高度不能用来判断渲染完成。
+  const ready = name === 'picturebook' ? pbLoadShelf() : Promise.resolve();
+  if (returning) ready.then(() => restoreScreenScroll(name, request));
 }
 
 // go 切屏并登记历史：登录转换、离开 gen 中转页、同屏重入都替换当前条目
@@ -103,20 +143,20 @@ function applyScreen(name) {
 function go(name, opts = {}) {
   if (name === 'gen' && CUR_SCREEN !== 'gen') GEN_FROM = CUR_SCREEN; // 记录中转页来源（重入 gen 不覆盖）
   const prev = CUR_SCREEN;
-  applyScreen(name);
+  applyScreen(name, opts.returning);
   if (!HIST_BASE || !histOwn()) { // 首个屏或历史已漂到别处：重新登记会话起点
     HIST_BASE = true;
     HIST_DEPTH = 0;
-    history.replaceState(histState(name), '', location.href);
+    registerScreen(name, true);
     return;
   }
   if (name === prev && !opts.replace) return;
   if (opts.replace || name === 'login' || prev === 'login' || prev === 'gen') {
-    history.replaceState(histState(name), '', location.href);
+    registerScreen(name, true);
     return;
   }
   HIST_DEPTH += 1;
-  history.pushState(histState(name), '', location.href);
+  registerScreen(name);
 }
 
 // goBack 左上角返回：优先按访问顺序后退；没有站内历史时按页面树兜底
@@ -127,7 +167,7 @@ function goBack() {
     return;
   }
   const target = CUR_SCREEN === 'gen' ? GEN_FROM : (NAV_PARENT[CUR_SCREEN] || 'home');
-  go(target, { replace: true });
+  go(target, { replace: true, returning: true });
 }
 
 // popstate：弹层先收；其余按历史条目恢复屏（旧页面会话的条目不恢复——
@@ -136,7 +176,7 @@ addEventListener('popstate', e => {
   const masks = ['picker-mask', 'nb-cfg-mask', 'nb-new-mask'];
   if (masks.some(id => $(id) && getComputedStyle($(id)).display !== 'none')) {
     masks.forEach(id => { $(id).style.display = 'none'; });
-    if (HIST_BASE) history.pushState(histState(CUR_SCREEN), '', location.href); // 把退掉的这步压回，保持当前屏
+    if (HIST_BASE) registerScreen(CUR_SCREEN); // 把退掉的这步压回，保持当前屏
     return;
   }
   const st = e.state;
@@ -145,7 +185,7 @@ addEventListener('popstate', e => {
   if (!name || !$('sc-' + name)) return;
   HIST_DEPTH = st.tsDepth || 0;
   if (st.tsGenFrom) GEN_FROM = st.tsGenFrom;
-  applyScreen(name);
+  applyScreen(name, true);
 });
 
 function updateBackBtn() {
@@ -164,7 +204,7 @@ function escAttr(s) { return esc(s).replace(/"/g, '&quot;'); }
 // toast 底部提示：播放/请求失败可见，不再静默
 function toast(msg) {
   let t = $('ts-toast');
-  if (!t) { t = document.createElement('div'); t.id = 'ts-toast'; document.body.appendChild(t); }
+  if (!t) { t = document.createElement('div'); t.id = 'ts-toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
   t.textContent = msg;
   t.classList.add('on');
   clearTimeout(t._h);
@@ -295,24 +335,34 @@ async function startGen(lessonID, prompt) {
 function pollGen(id) { return api('/generate/poll?id=' + id); }
 
 // ============ 登录 ============
+let LOGIN_BUSY = false;
 async function doLogin() {
+  if (LOGIN_BUSY) return;
   hideErr('login-err');
   const email = $('login-email').value.trim(), pass = $('login-pass').value;
   if (!email || pass.length < 6) return showErr('login-err', '请输入邮箱与至少 6 位密码');
-  for (const path of ['/auth/register', '/auth/login']) {
-    try {
-      // 登录 body 不能带 nickname（注册专属字段，服务端严格解析会 400）
-      const payload = path === '/auth/login'
-        ? { email, password: pass }
-        : { email, password: pass, nickname: '试用' };
-      const r = await api(path, { method: 'POST', body: JSON.stringify(payload) });
-      TOKEN = r.access_token; localStorage.setItem(tokenKey, TOKEN);
-      REFRESH = r.refresh_token || ''; localStorage.setItem(refreshKey, REFRESH);
-      EMAIL = email; localStorage.setItem(emailKey, EMAIL);
-      return afterLogin();
-    } catch (e) {
-      if (path === '/auth/login') return showErr('login-err', e.message);
+  LOGIN_BUSY = true;
+  const btn = $('login-btn'), label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
+  try {
+    for (const path of ['/auth/register', '/auth/login']) {
+      try {
+        // 登录 body 不能带 nickname（注册专属字段，服务端严格解析会 400）
+        const payload = path === '/auth/login'
+          ? { email, password: pass }
+          : { email, password: pass, nickname: '试用' };
+        const r = await api(path, { method: 'POST', body: JSON.stringify(payload) });
+        TOKEN = r.access_token; localStorage.setItem(tokenKey, TOKEN);
+        REFRESH = r.refresh_token || ''; localStorage.setItem(refreshKey, REFRESH);
+        EMAIL = email; localStorage.setItem(emailKey, EMAIL);
+        return afterLogin();
+      } catch (e) {
+        if (path === '/auth/login') return showErr('login-err', e.message);
+      }
     }
+  } finally {
+    LOGIN_BUSY = false;
+    if (btn) { btn.disabled = false; btn.textContent = label; }
   }
 }
 async function afterLogin() {
@@ -1226,6 +1276,18 @@ async function resumeActiveGen() {
   }
 }
 
+function renderHomeContinue() {
+  const box = $('home-continue');
+  if (!box) return;
+  let last = null;
+  try { last = JSON.parse(localStorage.getItem('ts_last_rec') || 'null'); } catch {}
+  if (!last || !last.id) { box.hidden = true; return; }
+  box.hidden = false;
+  $('home-continue-title').textContent = last.title || '上次课文本';
+  $('home-continue-sub').textContent = `继续第 ${last.lineNo || 1} 句`;
+  $('home-continue-btn').onclick = () => openRec(last.id, { lineNo: last.lineNo || 1 });
+}
+
 // loadHome 回到首页枢纽：今日状态 + 历史课程入口（学习屏的返回落点）
 async function loadHome() {
   if (!TOKEN) { go('login'); return; } // 未登录防御：绝不停留在需鉴权的屏
@@ -1283,13 +1345,17 @@ async function loadHome() {
     $('home-new-btn').style.display = 'none';
   }
 
-  // 历史课程（ready 可进学习屏：重听/收藏）
+  // 历史课程（ready 可进学习屏：重听/收藏）；默认只露最近 3 条，避免挤走教材入口
   const readyOnes = lessons.filter(x => x.status === 'ready').sort((a, b) => b.date.localeCompare(a.date));
-  const hl = $('history-list'); hl.innerHTML = '';
-  if (!readyOnes.length) {
-    hl.innerHTML = '<p class="hint">暂无已完成的历史课程。</p>';
-  } else {
-    readyOnes.slice(0, 10).forEach(x => {
+  const hl = $('history-list');
+  const drawHistory = (expanded) => {
+    hl.innerHTML = '';
+    if (!readyOnes.length) {
+      hl.innerHTML = '<p class="hint">暂无已完成的历史课程。</p>';
+      return;
+    }
+    const rows = expanded ? readyOnes : readyOnes.slice(0, 3);
+    rows.forEach(x => {
       const b = document.createElement('button');
       b.className = 'btn ghost';
       b.style.marginTop = '6px';
@@ -1297,7 +1363,17 @@ async function loadHome() {
       b.onclick = openLesson(x.lesson_id);
       hl.appendChild(b);
     });
-  }
+    if (readyOnes.length > 3) {
+      const more = document.createElement('button');
+      more.className = 'btn ghost';
+      more.style.marginTop = '6px';
+      more.textContent = expanded ? '收起历史课程' : `全部历史课程（${readyOnes.length}）`;
+      more.onclick = () => drawHistory(!expanded);
+      hl.appendChild(more);
+    }
+  };
+  drawHistory(false);
+  renderHomeContinue();
   go('home');
 }
 
@@ -3565,57 +3641,205 @@ addEventListener('scroll', nbHeadOnScroll, { passive: true });
 addEventListener('resize', nbHeadMeasure, { passive: true });
 nbHeadMeasure();
 
+// 状态提示独立于列表，刷新失败时仍可使用已经加载的内容。
+function listState(box, message, label, action) {
+  box.hidden = !message;
+  box.replaceChildren();
+  if (!message) return;
+  const card = document.createElement('div');
+  card.className = 'card list-state';
+  card.innerHTML = '<p class="hint">' + esc(message) + '</p>';
+  if (action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn ghost';
+    btn.textContent = label;
+    btn.onclick = e => { e.stopPropagation(); action(); };
+    card.appendChild(btn);
+  }
+  box.appendChild(card);
+}
+
+// game.js 后加载，入口、换关和结算均调用这两个全局加载函数。
+// 只接管请求和状态，保留原有的目录筛选、关卡渲染和局内逻辑。
+document.addEventListener('DOMContentLoaded', () => {
+  if (typeof gameLoadStage !== 'function') return;
+  const state = $('game-state');
+  const mask = $('game-dir-mask');
+  const search = $('game-dir-q');
+  let stageRequest = 0, dirRequest = 0;
+  function resetStage(title) {
+    GAME.stage = null;
+    $('game-stat').textContent = '—';
+    $('game-stage-name').textContent = title;
+    $('game-stage-meta').textContent = '点击选择目录';
+    $('game-today').textContent = '';
+    $('game-cards').replaceChildren();
+    $('game-weak-card').hidden = $('game-week-card').hidden = true;
+  }
+  gameOpenDirs = async function (auto) {
+    const request = ++dirRequest;
+    const box = auto ? state : $('game-dir-list');
+    if (auto) resetStage('选择生词目录');
+    else {
+      if (!GAME.dir) listState(state, '请选择训练目录', '选择目录', () => gameOpenDirs(false));
+      mask.style.display = 'flex';
+      search.value = '';
+      search.disabled = true;
+    }
+    listState(box, '正在加载训练目录…');
+    let result;
+    try { result = await api('/game/dirs'); }
+    catch {
+      if (request !== dirRequest) return;
+      if (!auto && GAME.dirs?.length) {
+        search.disabled = false;
+        gameRenderDirs('');
+        toast('目录刷新失败，仍显示上次结果');
+        return;
+      }
+      listState(box, '训练目录加载失败', '重试', () => auto ? gameGo() : gameOpenDirs(false));
+      return;
+    }
+    if (request !== dirRequest) return;
+    GAME.dirs = result.items || [];
+    if (!GAME.dirs.length) {
+      listState(box, '还没有可选的关卡，请先在生词本中准备有词的目录。', '去生词本', () => {
+        mask.style.display = 'none';
+        goNotebook();
+      });
+      return;
+    }
+    if (auto) {
+      // gameGo 选好默认目录后会加载一次关卡。
+      GAME.dir = (GAME.dirs.find(d => d.word_count >= 10) || GAME.dirs[0]).dir_id;
+    } else {
+      search.disabled = false;
+      gameRenderDirs('');
+    }
+  };
+  gameLoadStage = async function () {
+    const request = ++stageRequest;
+    const dir = GAME.dir;
+    if (GAME.stage?.dir_id !== dir) resetStage('训练关卡');
+    listState(state, '正在加载训练关卡…');
+    let stage;
+    try { stage = await api('/game/stage?dir_id=' + encodeURIComponent(dir)); }
+    catch {
+      if (request === stageRequest) listState(state, '训练关卡加载失败，可重试或点上方「换关」。', '重试', gameLoadStage);
+      return;
+    }
+    if (request !== stageRequest || dir !== GAME.dir) return;
+    GAME.stage = stage;
+    localStorage.setItem('ts_game_dir', dir);
+    listState(state);
+    gameRenderStage();
+    if (!stage.word_count) {
+      // 关联课次即使没有生词，也可能有语法拼句或课文背诵。
+      if (!stage.recitation && !stage.bonus && !(stage.book && stage.lesson_no)) {
+        $('game-cards').replaceChildren();
+        $('game-today').textContent = '';
+      }
+      listState(state, '本关暂无生词，换个目录练习听辨和拼写。', '选择目录', () => gameOpenDirs(false));
+    }
+  };
+});
+
+let NB_REQUEST = 0;
+function nbState(message, label, action) {
+  $('nb-hint').textContent = '';
+  const count = $('nb-strip-text').querySelector('.nb-strip-ct');
+  if (count) count.hidden = !!message;
+  listState($('nb-state'), message, label, action);
+}
+function nbChooseDir() {
+  if (!NB_DIRS.length) {
+    if (NB_SHARE) nbState('这个共享本还没有目录', '查看生词本资源', nbLeaveShare);
+    else nbState('这个生词本还没有目录', '新建目录', () => nbNewStart('dir'));
+    return;
+  }
+  const mode = NB_SHARE ? 'share' : 'mine';
+  nbState('请选择要学习的目录', '选择目录', () => openNbPicker(mode));
+  if (CUR_SCREEN === 'notebook') openNbPicker(mode);
+}
+
 async function goNotebook() {
   stopPlay();
+  const request = ++NB_REQUEST;
+  if (NB_SHARE) {
+    NB_DIRS = []; NB_CURDIR = null; NB_WORDS = {};
+  }
+  if (!NB_CURDIR) $('nb-words').replaceChildren();
   NB_SHARE = null;
   NB_PICK_MODE = 'mine';
+  closeNbPicker();
   $('nb-sharepanel').hidden = true;
-  try { NB_LIST = (await api('/notebooks')).items || []; } catch (e) { alert(e.message); return; }
+  go('notebook');
+  renderNbStrip();
+  nbState('正在加载生词本…');
+  let result;
+  try { result = await api('/notebooks'); }
+  catch {
+    if (request === NB_REQUEST) nbState('生词本加载失败', '重试', goNotebook);
+    return;
+  }
+  if (request !== NB_REQUEST) return;
+  NB_LIST = result.items || [];
+  renderNbTabs();
   loadNbFavCount(); // 顶部卡片计数（不阻塞）
   if (!NB_LIST.length) {
-    // 一本都没有时别只弹提示就退出：进屏幕、直接展开新建生词本表单
+    // 首次进入直接展开新建表单，取消后仍有明确入口。
     NB_CUR = null; NB_CURDIR = null; NB_DIRS = []; NB_WORDS = {};
-    go('notebook');
     renderNbStrip();
-    renderNbTabs();
     $('nb-words').innerHTML = '';
-    $('nb-hint').textContent = '还没有生词本，先创建一个';
-    openNbPicker('mine');
-    nbNewStart('nb');
+    nbState('还没有生词本', '新建生词本', () => nbNewStart('nb'));
+    if (CUR_SCREEN === 'notebook') nbNewStart('nb');
     return;
   }
   const savedNb = localStorage.getItem('ts_nb_cur');
-  if (!NB_CUR || !NB_LIST.find(x => x.id === NB_CUR)) NB_CUR = (savedNb && NB_LIST.find(x => x.id === savedNb)) ? savedNb : NB_LIST[0].id;
-  await nbLoadTree();
-  go('notebook');
-  renderNbTabs();
-  const savedDir = localStorage.getItem('ts_nb_dir');
-  if (savedDir && NB_DIRS.find(d => d.id === savedDir)) await nbOpenDir(savedDir);
-  else if (!NB_CURDIR) openNbPicker('mine');
+  if (!NB_LIST.some(x => x.id === NB_CUR)) {
+    NB_CUR = NB_LIST.some(x => x.id === savedNb) ? savedNb : NB_LIST[0].id;
+    NB_DIRS = []; NB_CURDIR = null; NB_WORDS = {};
+    $('nb-words').replaceChildren();
+  }
+  await nbLoadTree(localStorage.getItem('ts_nb_dir'));
 }
 
 async function loadNbFavCount() {
   try {
     NB_FAVS = (await api('/notebooks/favorites')).items || [];
     NB_FAV_COUNT = NB_FAVS.length;
-  } catch { NB_FAV_COUNT = 0; }
+  } catch { return; }
   renderNbTabs();
 }
 
 async function nbSwitchTo(id) {
-  NB_CUR = id; NB_WORDS = {}; NB_CURDIR = null; NBP_NEW = null;
+  NB_CUR = id; NB_WORDS = {}; NB_CURDIR = null; NB_DIRS = [];
+  $('nb-words').replaceChildren();
   $('nb-sharepanel').hidden = true;
   localStorage.setItem('ts_nb_cur', id);
   localStorage.removeItem('ts_nb_dir');
   await nbLoadTree();
-  $('nbp-new-dir').disabled = !NB_CUR;
 }
 
-async function nbLoadTree() {
-  try { NB_DIRS = (await api('/notebooks/' + NB_CUR + '/tree')).dirs || []; } catch (e) { alert(e.message); return; }
+async function nbLoadTree(target) {
+  const request = ++NB_REQUEST;
+  closeNbPicker();
   renderNbStrip();
-  $('nb-words').innerHTML = '';
-  $('nb-hint').textContent = '点上方横条选择目录';
+  nbState('正在加载目录…');
+  let result;
+  try { result = await api('/notebooks/' + NB_CUR + '/tree'); }
+  catch {
+    if (request === NB_REQUEST) nbState('目录加载失败', '重试', () => nbLoadTree(target));
+    return;
+  }
+  if (request !== NB_REQUEST) return;
+  NB_DIRS = result.dirs || [];
+  if (target && NB_DIRS.some(d => d.id === target)) return nbOpenDir(target);
+  NB_CURDIR = null;
+  $('nb-words').replaceChildren();
+  renderNbStrip();
+  nbChooseDir();
 }
 
 function nbChildren(pid) {
@@ -3645,7 +3869,7 @@ function renderNbStrip() {
     sel.innerHTML = '';
     NB_LIST.forEach(n => {
       const o = document.createElement('option');
-      o.value = n.id; o.textContent = `${n.name}（${n.word_count} 词）`;
+      o.value = n.id; o.textContent = n.word_count ? `${n.name}（${n.word_count} 词）` : n.name;
       sel.appendChild(o);
     });
     sel.value = NB_CUR || '';
@@ -3710,7 +3934,7 @@ async function openNbPicker(mode) {
       ? NB_DIRS.reduce((s, d) => s + (d.word_count || 0), 0)
       : (nb ? nb.word_count || 0 : 0);
     $('nbp-stat').textContent = NB_DIRS.length
-      ? `目录 · 共 ${NB_DIRS.length} 个 · ${words} 词`
+      ? `目录 · 共 ${NB_DIRS.length} 个` + (words ? ` · ${words} 词` : '')
       : '目录 · 暂无';
   }
   NBP_OPEN = new Set(nbChildren('').map(d => d.id));
@@ -3722,7 +3946,8 @@ async function openNbPicker(mode) {
 }
 function closeNbPicker() { NBP_NEW = null; $('nbp-panel').hidden = true; }
 async function loadNbFavs() {
-  try { NB_FAVS = (await api('/notebooks/favorites')).items || []; } catch { NB_FAVS = []; }
+  try { NB_FAVS = (await api('/notebooks/favorites')).items || []; }
+  catch { toast('收藏加载失败，请重新打开收藏生词本'); return; }
   NB_FAV_COUNT = NB_FAVS.length;
 }
 // 点面板与横条之外收起
@@ -3786,17 +4011,13 @@ async function nbNewSubmit() {
       NB_LIST = (await api('/notebooks')).items || [];
       nbNewCancel();
       await nbSwitchTo(r.id);
-      openNbPicker();
       toast(`已创建生词本：${r.name}`);
     } else {
       const r = await api('/notebooks/' + NB_CUR + '/dirs', {
         method: 'POST', body: JSON.stringify({ name, parent_id: NBP_NEW.parentId || '' }),
       });
       nbNewCancel();
-      await nbLoadTree();
-      if (r.parent_id) nbpEnsureOpen(r.parent_id);
-      closeNbPicker();
-      await nbOpenDir(r.id);
+      await nbLoadTree(r.id);
       toast(`已创建目录：${r.name}`);
     }
   } catch (e) {
@@ -3889,26 +4110,33 @@ function renderNbFavs(box) {
 }
 
 async function nbOpenDir(dirId) {
+  const request = ++NB_REQUEST;
   assocClose();
   nbPlayStop();
   clipStopAll();
   // 本课播客绑「第N课」：同一课里换子目录（会话/语法解释/习题…）继续放，换课才关
   if (LPOD && LPOD.key !== 'word-' + nbDirLessonNo(dirId)) lpodClose();
+  if (NB_CURDIR !== dirId) $('nb-words').replaceChildren();
   NB_CURDIR = dirId;
   $('nb-sharepanel').hidden = true;
   if (!NB_SHARE) localStorage.setItem('ts_nb_dir', dirId);
   renderNbStrip();
-  const box = $('nb-words'); box.innerHTML = '<p class="hint">加载…</p>';
+  nbState('正在加载目录中的生词…');
   let r;
   try {
     r = NB_SHARE
       ? await api('/shared/notebooks/' + NB_SHARE.id + '/dir/' + dirId + '/words')
       : await api('/notebooks/dir/' + dirId + '/words');
-  } catch { box.innerHTML = '<p class="hint">加载失败</p>'; return; }
+  } catch {
+    if (request === NB_REQUEST) nbState('目录中的生词加载失败', '重试', () => nbOpenDir(dirId));
+    return;
+  }
+  if (request !== NB_REQUEST) return;
   NB_WORDS[dirId] = r.items || [];
   renderNbWords();
   // 句式条目（〜さん之类）后台补具体例句：fire-and-forget，补完后听力题才有意义可听
   if (!NB_SHARE) api('/word-study/dir/' + dirId + '/enrich', { method: 'POST' }).catch(() => {});
+  return true;
 }
 
 function nbSelectWord(w, div) {
@@ -3921,6 +4149,13 @@ function renderNbWords() {
   const items = NB_WORDS[NB_CURDIR] || [];
   if (NB_SEL_WORD && !items.some(w => w.word_id === NB_SEL_WORD)) NB_SEL_WORD = null;
   const box = $('nb-words'); box.innerHTML = '';
+  if (!items.length) {
+    nbState('这个目录还没有生词', '选择其他目录', () => openNbPicker('mine'));
+    return;
+  }
+  nbState();
+  const count = $('nb-strip-text').querySelector('.nb-strip-ct');
+  if (count) count.textContent = items.length + ' 词';
   const shared = !!NB_SHARE;
   items.forEach((w, i) => {
     const div = document.createElement('div');
@@ -3961,6 +4196,7 @@ async function nbOpenShare(sharedId) {
   clipStopAll();
   let d;
   try { d = await api('/shared/notebooks/' + sharedId); } catch (e) { toast(e.message); return; }
+  ++NB_REQUEST;
   NB_SHARE = { id: d.id, name: d.name, owner: d.owner, intro: d.intro || '' };
   NB_DIRS = d.dirs || [];
   NB_CURDIR = null;
@@ -3975,8 +4211,7 @@ async function nbOpenShare(sharedId) {
   renderNbStrip();
   renderNbTabs();
   $('nb-words').innerHTML = '';
-  $('nb-hint').textContent = '点上方横条选择目录';
-  openNbPicker('share');
+  nbChooseDir();
 }
 
 async function nbOpenOwnedCopy(nbId) {
@@ -3988,10 +4223,10 @@ async function nbOpenOwnedCopy(nbId) {
   go('notebook');
   await nbSwitchTo(nbId);
   renderNbTabs();
-  openNbPicker('mine');
 }
 
 function nbLeaveShare() {
+  ++NB_REQUEST;
   NB_SHARE = null;
   NB_DIRS = []; NB_CURDIR = null; NB_WORDS = {}; NB_SEL_WORD = null;
   $('nbp-panel').hidden = true;
@@ -5061,10 +5296,32 @@ async function aiOpen(histKey, { hint, placeholder, ctxHTML }) {
   $('ai-q').value = '';
   $('ai-q').placeholder = placeholder;
   go('aiask');
-  $('ai-clear').onclick = async () => {
+  const clearBtn = $('ai-clear');
+  clearBtn.onclick = async () => {
+    if (!clearBtn.dataset.arm) {
+      clearBtn.dataset.arm = '1';
+      clearBtn.textContent = '再点一次清空';
+      clearTimeout(clearBtn._armTimer);
+      clearBtn._armTimer = setTimeout(() => {
+        delete clearBtn.dataset.arm;
+        clearBtn.textContent = '清空记录';
+      }, 3000);
+      return;
+    }
+    clearTimeout(clearBtn._armTimer);
+    delete clearBtn.dataset.arm;
+    clearBtn.disabled = true;
+    clearBtn.textContent = '清空中…';
     try {
       await api('/ai/chat?text=' + encodeURIComponent(histKey), { method: 'DELETE' });
-    } catch (e) { toast('清空失败：' + e.message); return; }
+    } catch (e) {
+      clearBtn.disabled = false;
+      clearBtn.textContent = '清空记录';
+      toast('清空失败：' + e.message);
+      return;
+    }
+    clearBtn.disabled = false;
+    clearBtn.textContent = '清空记录';
     $('ai-msgs').innerHTML = `<p class="hint">${esc(hint)}</p>`;
     toast('已清空聊天记录');
   };
@@ -5658,6 +5915,7 @@ function nbPlayApplyCfg() {
 // ============ 语法本（语法解释 + 表达扩展，例句联动课文本/生词本）============
 let GRAM_BOOK = localStorage.getItem('gram-book') || '初级上';
 let GRAM_LESSONS = null, GRAM = null;
+let GRAM_LIST_Y = 0;
 
 function gramBookOfLesson(no) {
   if (no >= 40) return '高级';
@@ -5676,6 +5934,7 @@ function renderGraBooks() {
 
 async function setGrammarBook(book) {
   if (book === GRAM_BOOK) return;
+  GRAM_LIST_Y = 0;
   GRAM_BOOK = book;
   localStorage.setItem('gram-book', book);
   GRAM_LESSONS = null;
@@ -5723,7 +5982,7 @@ function showGraList() {
   if (LPOD) lpodClose();
   $('gra-list-card').hidden = false;
   $('gra-lesson').hidden = true;
-  window.scrollTo(0, 0);
+  window.scrollTo(0, GRAM_LIST_Y || 0);
 }
 
 function renderGraList() {
@@ -5828,6 +6087,7 @@ async function copyGraLesson(no, btn) {
 
 async function openGrammarLesson(no) {
   if (!TOKEN) { go('login'); return; }
+  if ($('gra-list-card') && !$('gra-list-card').hidden) GRAM_LIST_Y = window.scrollY;
   stopPlay();
   if (LPOD) lpodClose();
   go('grammar');
@@ -6076,13 +6336,15 @@ async function openNotebookAt(ref) {
   try { NB_LIST = (await api('/notebooks')).items || []; }
   catch (e) { alert(e.message); return; }
   if (!NB_LIST.find(x => x.id === ref.notebook_id)) { toast('找不到对应的生词本'); return; }
+  NB_SHARE = null;
   NB_CUR = ref.notebook_id;
+  NB_DIRS = [];
+  $('nb-words').replaceChildren();
   NB_CURDIR = null;
   NB_WORDS = {};
   localStorage.setItem('ts_nb_cur', NB_CUR);
-  await nbLoadTree();
   go('notebook');
-  await nbOpenDir(ref.dir_id);
+  if (!await nbLoadTree(ref.dir_id) || CUR_SCREEN !== 'notebook') return;
   const items = NB_WORDS[ref.dir_id] || [];
   const idx = items.findIndex(w => w.word_id === ref.word_id);
   if (idx < 0) { toast('这个词已不在该目录'); return; }
@@ -6107,6 +6369,7 @@ async function startGraQuiz(opts = {}) {
   if (WS_AUDIO) { WS_AUDIO.pause(); WS_AUDIO = null; }
   QZ = null;
   go('quiz');
+  $('quiz-save').hidden = true;
   $('quiz-title').textContent = opts.set ? '语法专项' : opts.lesson ? `第${opts.lesson}课 · 语法测验` : '语法测验';
   $('quiz-count').textContent = '';
   $('quiz-bar-fill').style.width = '0%';
@@ -6126,7 +6389,7 @@ async function startGraQuiz(opts = {}) {
   const qs = r.questions || [];
   QZ = {
     title: r.title || '', book: r.book || GRAM_BOOK, lesson: r.lesson_no || 0, set: opts.set || '',
-    questions: qs, i: 0, answers: [],
+    questions: qs, i: 0, answers: [], unconfirmed: 0,
   };
   $('quiz-title').textContent = QZ.set
     ? `${r.title || '语法专项'} · ${qs.length} 题`
@@ -6258,11 +6521,18 @@ function qzPick(i) {
   if (!chosen) return;
   const ok = i === q.answer;
   QZ.answers[QZ.i] = { chosen: i, ok };
-  // 记录作答（失败不打断练习，本地判分照常展示）
+  // 每次 POST 都会新增记录。响应丢失时无法确认是否已写入，不自动重发。
+  const quiz = QZ;
   api('/grammar/quiz/attempt', {
     method: 'POST',
     body: JSON.stringify({ question_id: q.id, chosen_text: chosen.text }),
-  }).catch(() => toast('成绩记录保存失败，答题结果仍保留在当前页面'));
+  }).catch(() => {
+    if (QZ === quiz) {
+      $('quiz-save').textContent = `${++quiz.unconfirmed} 题未确认保存，本轮按本地作答计分。`;
+      $('quiz-save').hidden = false;
+    }
+    toast('语法作答未确认保存，本地判分不受影响');
+  });
 
   $('quiz-body').querySelectorAll('.quiz-opt').forEach((btn, idx) => {
     btn.disabled = true;
@@ -6392,6 +6662,7 @@ document.addEventListener('keydown', e => {
 // 点句 seek、句末自动停（听读），连续播放自动高亮（连听）。
 let REC_LIST = [];
 let REC = null;            // {lesson, lines[]}
+let REC_RETURN_SCROLL = null;
 let REC_IDX = 0;
 let REC_MODE = 'read';
 let REC_REVEAL = false;
@@ -6540,7 +6811,18 @@ function recMark(l) {
   return '';
 }
 function recSavePos() {
-  if (REC) localStorage.setItem('ts_rec_pos_' + REC.lesson.id, String(REC.lines[REC_IDX].line_no));
+  if (!REC) return;
+  const line = REC.lines[REC_IDX];
+  if (!line) return;
+  localStorage.setItem('ts_rec_pos_' + REC.lesson.id, String(line.line_no));
+  try {
+    localStorage.setItem('ts_last_rec', JSON.stringify({
+      id: REC.lesson.id,
+      title: recTitle(REC.lesson),
+      lineNo: line.line_no,
+      at: Date.now(),
+    }));
+  } catch {}
 }
 
 // recNorm 听写比对用：去空白/标点、片假名转平假名、全角转半角；
@@ -7452,6 +7734,7 @@ async function goRecite() {
   ]);
 }
 async function openRec(id, opts = {}) {
+  REC_RETURN_SCROLL = null;
   stopPlay();
   let d;
   try {
@@ -7477,6 +7760,7 @@ async function openRec(id, opts = {}) {
   REC_ROLE_HINTED = new Set();
   clearTimeout(REC_ROLE_TIMER);
   $('rec-title').textContent = recTitle(d.lesson);
+  recSavePos();
   go('recite-play');
   setRecMode('read');
   window.scrollTo(0, 0);
@@ -7497,6 +7781,7 @@ async function syncRecGrammarBtn() {
   } catch { btn.hidden = true; }
 }
 function recLeave() {
+  REC_RETURN_SCROLL = window.scrollY;
   clearTimeout(REC_DICT_TIMER);
   clearTimeout(REC_ROLE_TIMER);
   REC_STOP_AT = null;
@@ -7862,7 +8147,7 @@ const TRAIN = {
   startedAt: 0, hint: 0, attempt: 0, audio: null, raf: 0, audioCache: new Map(),
   rec: null, stream: null, chunks: [], timer: 0, tick: 0, t0: 0,
   stats: { listenOk: 0, reciteOk: 0, pending: 0 },
-  saveQueue: Promise.resolve(),
+  saveQueue: Promise.resolve(), savePending: 0, saveFailed: 0,
 };
 
 function trainLessonHint() {
@@ -7950,6 +8235,8 @@ async function goTraining() {
     TRAIN.i = 0;
     TRAIN.startedAt = Date.now();
     TRAIN.stats = { listenOk: 0, reciteOk: 0, pending: 0 };
+    TRAIN.saveFailed = 0;
+    TRAIN.savePending = 0;
     if (!TRAIN.items.length) {
       $('train-title').textContent = '今日训练';
       $('train-sub').textContent = '';
@@ -8342,14 +8629,37 @@ function trainReciteDone(pending, score, text, hinted) {
   };
 }
 
+function trainSyncRender() {
+  const el = $('train-sync-status');
+  if (!el) return;
+  if (TRAIN.savePending) {
+    el.className = 'train-sync';
+    el.textContent = '正在同步学习记录…';
+  } else if (TRAIN.saveFailed) {
+    el.className = 'train-sync bad';
+    el.textContent = `有 ${TRAIN.saveFailed} 条记录未同步，请检查网络后重试`;
+  } else {
+    el.className = 'train-sync ok';
+    el.textContent = '学习记录已同步';
+  }
+}
+
 function trainPost(kind, passed, extra) {
   const line = TRAIN.line;
   const body = JSON.stringify(Object.assign({
     lesson_id: line.lesson_id, line_no: line.line_no, kind, passed,
   }, extra || {}));
-  TRAIN.saveQueue = TRAIN.saveQueue
-    .then(() => api('/training/result', { method: 'POST', body }))
-    .catch(() => toast('训练结果保存失败'));
+  TRAIN.savePending++;
+  const req = TRAIN.saveQueue.then(() => api('/training/result', { method: 'POST', body }));
+  TRAIN.saveQueue = req.then(
+    () => { TRAIN.savePending--; trainSyncRender(); },
+    () => {
+      TRAIN.savePending--;
+      TRAIN.saveFailed++;
+      trainSyncRender();
+      toast('训练结果保存失败');
+    }
+  );
 }
 
 function trainDone(byTime) {
@@ -8365,7 +8675,8 @@ function trainDone(byTime) {
       <div><b>${s.reciteOk}</b>背出</div>
       <div><b>${s.pending}</b>待复习</div>
     </div>
-    <p class="hint">${byTime ? '时间到，未完成的部分明天继续。' : '已计入学习时长和复习安排。'}</p>
+    <p class="hint">${byTime ? '时间到，未完成的部分明天继续。' : '本地结果已保留；同步状态见下。'}</p>
+    <div class="train-sync" id="train-sync-status"></div>
     <div class="train-actions">
       <button class="btn ghost" id="train-back-home" type="button">回首页</button>
       <button class="btn ghost" id="train-back-rec" type="button">回课文本</button>
@@ -8373,6 +8684,7 @@ function trainDone(byTime) {
   </div>`;
   $('train-back-home').onclick = () => go('home');
   $('train-back-rec').onclick = () => goRecite();
+  trainSyncRender();
   trainRefreshHome();
 }
 
@@ -8388,6 +8700,7 @@ function renderRecLines() {
     return `<div class="rec-line" data-idx="${i}">
       <div class="n">${i + 1}</div>
       <div class="jp">${recJP(l)}${marks}${tr}<div class="zh">${esc(l.translation)}</div></div>
+      <button class="rec-line-play" data-idx="${i}" type="button" title="播放本句" aria-label="播放本句">▶</button>
       <button class="ai-ask rec-ai" data-idx="${i}" type="button" title="就这句问 AI" aria-label="就这句问 AI">问AI</button>
     </div>`;
   }).join('');
@@ -9920,8 +10233,25 @@ function stRenderMiles(o) {
 async function goStudy() {
   if (!TOKEN) { go('login'); return; }
   go('study');
+  const state = $('st-state'), msg = $('st-state-msg'), retry = $('st-state-retry');
+  if (state && msg && retry) {
+    state.hidden = false;
+    msg.textContent = '正在加载学习足迹…';
+    retry.hidden = true;
+    retry.onclick = null;
+  }
   const o = await stLoadOverview();
-  if (!o) { toast('学习数据暂时读取失败'); return; }
+  if (CUR_SCREEN !== 'study') return;
+  if (!o) {
+    if (state && msg && retry) {
+      msg.textContent = '学习数据加载失败，请检查网络后重试。';
+      retry.hidden = false;
+      retry.onclick = goStudy;
+    }
+    toast('学习数据暂时读取失败');
+    return;
+  }
+  if (state) state.hidden = true;
   const p = o.today.split('-').map(Number);
   ST.year = p[0]; ST.month = p[1];
   ST.selected = '';
@@ -10498,9 +10828,10 @@ $('review-btn').onclick = goReview;
 $('ws-due-btn').onclick = () => goWordStudy('due');
 $('ws-new-btn').onclick = () => goWordStudy('new');
 $('lib-link').onclick = (e) => { e.preventDefault(); goLibrary(); };
-$('home-nb-btn').onclick = goNotebook;
-$('home-rec-btn').onclick = goRecite;
-$('home-gra-btn').onclick = goGrammar;
+for (const [key, open] of Object.entries({ nb: goNotebook, rec: goRecite, gra: goGrammar, pb: () => go('picturebook') })) {
+  $('home-' + key + '-btn').onclick = open;
+  document.querySelector(`[data-shortcut="${key}"]`).onclick = open;
+}
 $('home-nbres-btn').onclick = goNbres;
 $('nav-study').onclick = goStudy;
 $('nav-dict').onclick = () => go('dict');
@@ -10562,14 +10893,15 @@ $('picker-ok').onclick = pickerConfirm;
 $('picker-cancel-btn').onclick = closePicker;
 $('ai-send').onclick = aiSend;
 $('nb-strip').onclick = () => {
+  if (CUR_SCREEN !== 'notebook') return; // 「训」已切到训练场，不再展开目录
   if (!$('nbp-panel').hidden) { closeNbPicker(); return; }
   openNbPicker('mine');
 };
 $('nbp-new-dir').onclick = (e) => { e.stopPropagation(); nbNewStart('dir', null); };
 // 本名下拉框常驻横条：切换即换本，别让它冒泡去开/收目录面板
 $('nbp-nb').onclick = (e) => e.stopPropagation();
-$('nbp-nb').onchange = async () => { await nbSwitchTo($('nbp-nb').value); renderNbPickerList(); };
-$('nb-tab-mine').onclick = (e) => { e.stopPropagation(); if (NB_SHARE) { NB_SHARE = null; goNotebook(); } else openNbPicker('mine'); };
+$('nbp-nb').onchange = () => nbSwitchTo($('nbp-nb').value);
+$('nb-tab-mine').onclick = (e) => { e.stopPropagation(); if (NB_SHARE) goNotebook(); else openNbPicker('mine'); };
 $('nb-tab-fav').onclick = (e) => { e.stopPropagation(); if (NB_SHARE) openNbPicker('share'); else openNbPicker('fav'); };
 $('nb-tab-add').onclick = (e) => { e.stopPropagation(); if (NB_SHARE) { nbLeaveShare(); return; } openNbPicker('mine'); nbNewStart('nb'); };
 $('nb-share-btn').onclick = (e) => { e.stopPropagation(); nbShareOpen(); };
@@ -10600,6 +10932,11 @@ $('nb-copy-btn').onclick = (e) => { e.stopPropagation(); nbCopyAll(); };
 $('nb-export-btn').onclick = (e) => { e.stopPropagation(); nbExportAll(); };
 $('nb-feed-btn').onclick = (e) => { e.stopPropagation(); wsfeedOpen(); };
 $('nb-test-btn').onclick = (e) => { e.stopPropagation(); nbStartTest(); };
+$('nb-train-btn').onclick = (e) => {
+  e.stopPropagation();
+  if (!NB_CURDIR) { toast('先选择一个目录'); return; }
+  goTraining();
+};
 $('nb-gra-btn').onclick = (e) => {
   e.stopPropagation();
   const no = nbGrammarLessonNo();
@@ -10662,6 +10999,11 @@ $('lis-list').addEventListener('click', e => {
   if (el) openListen(el.dataset.id);
 });
 $('rec-lines').addEventListener('click', e => {
+  const play = e.target.closest('.rec-line-play');
+  if (play && REC) {
+    recPlayAt(+play.dataset.idx, false);
+    return;
+  }
   const ask = e.target.closest('.rec-ai');
   if (ask && REC) {
     openAiAskRecLine(REC.lines[+ask.dataset.idx], +ask.dataset.idx);
@@ -13241,7 +13583,8 @@ new MutationObserver(() => {
 // ============ 点读绘本 ============
 let PB_BOOKS = [], PB_FILTER = 'all', PB_BOOK = null, PB_PAGES = [];
 let PB_PAGEIDX = 0, PB_AUDIO = null, PB_SPEED = 1, PB_ZH = false, PB_HINT = false;
-let PB_SAVE_T = null, PB_SWIPE = null, PB_POP_H = null, PB_SAY_T = null, PB_SAVE_WARNED = false;
+let PB_SAVE_T = null, PB_SWIPE = null, PB_POP_H = null, PB_SAY_T = null;
+const PB_SAVING = new Map();
 let PB_LIMIT = 60, PB_SEARCH = '';
 
 function pbFmt(sec) {
@@ -13250,10 +13593,15 @@ function pbFmt(sec) {
 }
 
 function pbLoadShelf() {
-  api('/picturebooks').then(r => {
+  // 书架请求和离开阅读器时的保存并行，避免旧书架覆盖刚保存的进度。
+  const leaving = PB_BOOK;
+  const saving = leaving && PB_SAVING.has(leaving.id);
+  return api('/picturebooks').then(r => {
     PB_BOOKS = r.books || [];
+    if (saving && !leaving.saveFailed && !PB_SAVING.has(leaving.id)) pbUpdateShelfProgress(leaving);
     pbRenderShelf();
   }).catch(e => {
+    if (PB_BOOKS.length) { toast('书架刷新失败，仍显示上次内容'); return; }
     $('pb-grid').innerHTML = '<div class="pb-empty">加载失败：' + esc(e.message) + '</div>';
   });
 }
@@ -13292,6 +13640,7 @@ function pbRenderShelf() {
 function pbOpen(id) {
   api('/picturebooks/' + encodeURIComponent(id)).then(d => {
     PB_BOOK = d.book;
+    $('pb-retry').hidden = true;
     PB_PAGES = d.pages || [];
     PB_ZH = false;
     PB_HINT = false;
@@ -13339,29 +13688,56 @@ function pbNext() { if (PB_PAGEIDX < PB_PAGES.length - 1) pbShowPage(PB_PAGEIDX 
 function pbPrev() { if (PB_PAGEIDX > 0) pbShowPage(PB_PAGEIDX - 1); }
 
 function pbScheduleSave() {
-  if (PB_SAVE_T) clearTimeout(PB_SAVE_T);
-  PB_SAVE_T = setTimeout(() => { PB_SAVE_T = null; pbSaveProgress(); }, 650);
+  clearTimeout(PB_SAVE_T);
+  PB_SAVE_T = setTimeout(pbSaveProgress, 650);
 }
 
-function pbSaveProgress() {
-  if (!PB_BOOK || !PB_PAGES.length) return;
-  const page = PB_PAGEIDX + 1;
-  const finished = page >= PB_PAGES.length;
-  api('/picturebooks/' + encodeURIComponent(PB_BOOK.id) + '/progress', {
-    method: 'PUT', body: JSON.stringify({ last_page: page, finished }),
-  }).then(() => {
-    PB_SAVE_WARNED = false;
-    PB_BOOK.last_page = page;
-    PB_BOOK.finished = PB_BOOK.finished || finished;
-    const b = PB_BOOKS.find(x => x.id === PB_BOOK.id);
-    if (b) { b.last_page = page; b.finished = PB_BOOK.finished; }
-  }).catch(() => {
-    if (!PB_SAVE_WARNED) {
-      PB_SAVE_WARNED = true;
-      toast('阅读进度未同步，请检查网络');
-    }
-  });
+function pbUpdateShelfProgress(book) {
+  const b = PB_BOOKS.find(x => x.id === book.id);
+  if (b) { b.last_page = book.last_page; b.finished = book.finished; }
 }
+
+function pbSaveProgress(retry = false) {
+  if (!PB_BOOK || !PB_PAGES.length) return;
+  clearTimeout(PB_SAVE_T);
+  PB_SAVE_T = null;
+  pbWritePage(PB_BOOK, PB_PAGEIDX + 1, PB_PAGES.length, retry);
+}
+
+// 同一本绘本串行写入，翻页只保留最后一次待保存的位置。离开时不重复提交。
+async function pbWritePage(book, page, total, retry = false) {
+  const pending = PB_SAVING.get(book.id);
+  if (pending) {
+    pending.next = page === pending.page ? null : { book, page, total };
+    return;
+  }
+  const finished = page >= total;
+  if (!book.saveFailed && book.last_page === page && (!finished || book.finished)) return;
+  const write = { page, next: null };
+  PB_SAVING.set(book.id, write);
+  if (PB_BOOK === book) $('pb-retry').hidden = true;
+  try {
+    await api('/picturebooks/' + encodeURIComponent(book.id) + '/progress', {
+      method: 'PUT', body: JSON.stringify({ last_page: page, finished }),
+    });
+    book.saveFailed = false;
+    book.last_page = page;
+    book.finished = book.finished || finished;
+    pbUpdateShelfProgress(book);
+    if (CUR_SCREEN === 'picturebook') pbRenderShelf();
+  } catch {
+    if (retry || !book.saveFailed || CUR_SCREEN !== 'pb-reader') toast('绘本进度未同步，可继续阅读');
+    book.saveFailed = true;
+    if (PB_BOOK === book) $('pb-retry').hidden = false;
+  } finally {
+    PB_SAVING.delete(book.id);
+    if (write.next) {
+      const next = write.next;
+      pbWritePage(next.book, next.page, next.total);
+    }
+  }
+}
+$('pb-retry').onclick = () => pbSaveProgress(true);
 
 function pbToggleZh() {
   if (!PB_BOOK || !PB_BOOK.has_translation) return;
@@ -13490,7 +13866,6 @@ function pbToggleStory() {
 }
 
 function pbLeaveReader() {
-  if (PB_SAVE_T) { clearTimeout(PB_SAVE_T); PB_SAVE_T = null; }
   pbSaveProgress();
   pbHidePop();
   pbStopStory();
@@ -13515,7 +13890,6 @@ $('pb-search').addEventListener('input', e => {
   pbRenderShelf();
 });
 $('pb-more').onclick = () => { PB_LIMIT += 60; pbRenderShelf(); };
-$('home-pb-btn') && ($('home-pb-btn').onclick = () => go('picturebook'));
 $('pb-hots').addEventListener('click', e => {
   const b = e.target.closest('.pb-hot');
   if (!b || !PB_PAGES[PB_PAGEIDX]) return;

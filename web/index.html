@@ -74,6 +74,15 @@
       <button class="btn accent" id="gen-status-btn">查看进度</button>
     </div>
 
+    <div class="card home-continue" id="home-continue" hidden>
+      <div class="home-continue-main">
+        <span class="home-continue-kicker">继续学习</span>
+        <b id="home-continue-title">上次课文本</b>
+        <p class="hint" id="home-continue-sub">从上次的句子继续</p>
+      </div>
+      <button class="btn accent" id="home-continue-btn" type="button">继续</button>
+    </div>
+
     <div class="card hero">
       <div class="hero-top">
         <div>
@@ -91,6 +100,14 @@
       <button class="btn ghost" id="home-new-btn" style="display:none">✎ 新建词单（重做今日）</button>
       <div class="err" id="home-err"></div>
     </div>
+
+    <nav class="home-shortcuts" aria-label="常用学习">
+      <b>常用学习</b>
+      <button type="button" class="btn ghost" data-shortcut="rec">课文本</button>
+      <button type="button" class="btn ghost" data-shortcut="gra">语法本</button>
+      <button type="button" class="btn ghost" data-shortcut="nb">生词本</button>
+      <button type="button" class="btn ghost" data-shortcut="pb">点读绘本</button>
+    </nav>
 
     <div class="card review-card" id="review-card" style="display:none">
       <h2>复习</h2>
@@ -243,6 +260,10 @@
 
   <!-- 学习足迹 -->
   <section class="screen" id="sc-study">
+    <div class="card st-state" id="st-state" hidden>
+      <p class="hint" id="st-state-msg"></p>
+      <button class="btn ghost" id="st-state-retry" type="button" hidden>重试</button>
+    </div>
     <div class="card st-hero">
       <div class="st-hero-copy">
         <span class="hero-overline">STUDY TRACE</span>
@@ -482,6 +503,7 @@
         <label class="game-toggle"><input type="checkbox" id="game-sound" checked>音效</label>
       </div>
     </div>
+    <div id="game-state" role="status" hidden></div>
     <div class="game-cards" id="game-cards"></div>
     <div class="card game-side" id="game-weak-card" hidden></div>
     <div class="card game-side" id="game-week-card" hidden></div>
@@ -583,6 +605,7 @@
         <button class="btn ghost" id="nb-now-stop">■ 停止</button>
       </span>
     </div>
+    <div id="nb-state" role="status" hidden></div>
     <div class="sents" id="nb-words"></div>
     <p class="hint" id="nb-hint" style="margin-top:12px"></p>
   </section>
@@ -655,6 +678,7 @@
         <span class="quiz-count" id="quiz-count"></span>
       </div>
       <div class="quiz-bar"><div id="quiz-bar-fill"></div></div>
+      <p class="hint" id="quiz-save" role="status" hidden></p>
     </div>
     <div id="quiz-body"></div>
   </section>
@@ -747,6 +771,7 @@
         <p class="hint" id="pb-sub"></p>
       </div>
       <div class="pb-tools">
+        <button class="pb-tool" id="pb-retry" type="button" hidden>重试同步</button>
         <button class="pb-tool" id="pb-hint" title="显示可点词">Aa</button>
         <button class="pb-tool" id="pb-zh" title="切换中文页" style="display:none">中</button>
       </div>
