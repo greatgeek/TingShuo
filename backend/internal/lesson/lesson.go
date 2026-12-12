@@ -168,27 +168,34 @@ func (h *Handler) replaceDraftWords(r *http.Request, lessonID, userID string, wo
 	if _, err := tx.Exec(ctx, `DELETE FROM lesson_word WHERE lesson_id = $1`, lessonID); err != nil {
 		return err
 	}
-	for _, wi := range words {
-		wordID := ulid.MustNew()
-		var wid string
+	// 冲突时返回已有词的 ID，按输入顺序与 is_key 配对。
+	wordIDs := make([]string, len(words))
+	isKey := make([]bool, len(words))
+	var upserts pgx.Batch
+	for i, wi := range words {
+		isKey[i] = wi.IsKey
 		// word 全局词库 upsert：同 (user_id, surface, reading) 更新词性与释义（reading 空串方案）
-		err = tx.QueryRow(ctx, `
+		upserts.Queue(`
 			INSERT INTO word (id, user_id, surface, reading, pos, meaning)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (user_id, surface, reading) DO UPDATE
 			  SET pos = EXCLUDED.pos, meaning = EXCLUDED.meaning, updated_at = now()
 			RETURNING id`,
-			wordID, userID, wi.Surface, wi.Reading, wi.Pos, wi.Meaning).Scan(&wid)
-		if err != nil {
-			return fmt.Errorf("词入库失败: %w", err)
-		}
-		if _, err = tx.Exec(ctx, `
-			INSERT INTO lesson_word (lesson_id, word_id, is_key)
-			VALUES ($1, $2, $3)
-			ON CONFLICT (lesson_id, word_id) DO NOTHING`,
-			lessonID, wid, wi.IsKey); err != nil {
-			return fmt.Errorf("词单关联失败: %w", err)
-		}
+			ulid.MustNew(), userID, wi.Surface, wi.Reading, wi.Pos, wi.Meaning).
+			QueryRow(func(row pgx.Row) error {
+				return row.Scan(&wordIDs[i])
+			})
+	}
+	if err := tx.SendBatch(ctx, &upserts).Close(); err != nil {
+		return fmt.Errorf("词入库失败: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO lesson_word (lesson_id, word_id, is_key)
+		SELECT $1, word_id, is_key
+		FROM unnest($2::text[], $3::boolean[]) AS w(word_id, is_key)
+		ON CONFLICT (lesson_id, word_id) DO NOTHING`,
+		lessonID, wordIDs, isKey); err != nil {
+		return fmt.Errorf("词单关联失败: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE daily_lesson SET word_count = $2, generate_params = $3, updated_at = now() WHERE id = $1`,
@@ -198,14 +205,23 @@ func (h *Handler) replaceDraftWords(r *http.Request, lessonID, userID string, wo
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	// 原声例句入队：尽力而为，失败不影响课创建；worker 逐词检索并落缓存
-	for _, wi := range words {
-		_, _ = h.pool.Exec(ctx, `
-			INSERT INTO word_clip_queue (word_key, surface, reading, meaning)
-			VALUES (word_clip_key($1, $2), $1, $2, $3)
-			ON CONFLICT (word_key) DO NOTHING`,
-			wi.Surface, wi.Reading, wi.Meaning)
+	// 原声例句在提交后尽力入队。worker 按 created_at 取词，同批按输入顺序错开时间。
+	surfaces := make([]string, len(words))
+	readings := make([]string, len(words))
+	meanings := make([]string, len(words))
+	for i, wi := range words {
+		surfaces[i], readings[i], meanings[i] = wi.Surface, wi.Reading, wi.Meaning
 	}
+	_, _ = h.pool.Exec(ctx, `
+		WITH jobs AS (
+			SELECT surface, reading, meaning, now() + (ord - 1) * interval '1 microsecond' AS queued_at
+			FROM unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS w(surface, reading, meaning, ord)
+		)
+		INSERT INTO word_clip_queue (word_key, surface, reading, meaning, created_at, updated_at)
+		SELECT word_clip_key(surface, reading), surface, reading, meaning, queued_at, queued_at
+		FROM jobs ORDER BY queued_at
+		ON CONFLICT (word_key) DO NOTHING`,
+		surfaces, readings, meanings)
 	return nil
 }
 

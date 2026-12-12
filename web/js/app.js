@@ -258,6 +258,7 @@ function doLogout() {
 }
 
 async function api(path, opts = {}) {
+  const isLogin = path === '/auth/login' || path === '/auth/register';
   const call = () => fetch('/api/v1' + path, {
     ...opts,
     headers: {
@@ -267,11 +268,11 @@ async function api(path, opts = {}) {
     },
   });
   let r = await call();
-  // access 过期 → 自动续期并重试一次（无感续期）
-  if (r.status === 401 && REFRESH && TOKEN) {
+  // access 过期 → 自动续期并重试一次（无感续期）；登录接口的 401 不是会话失效
+  if (!isLogin && r.status === 401 && REFRESH && TOKEN) {
     if (await doRefresh()) r = await call();
   }
-  if (r.status === 401) {
+  if (!isLogin && r.status === 401) {
     // refresh 也失效：清会话并整页重载——所有数据已失效，
     // 重载后 app.js 以空会话初始化，自然落在登录屏
     clearSession();
@@ -324,10 +325,7 @@ async function afterLogin() {
   $('userchip').textContent = EMAIL;
   $('logout-btn').style.display = 'inline-flex';
   hideErr('home-err');
-  await loadFavs();
-  await loadReviewPool();
-  await loadWordOrigins();
-  await loadHome();
+  await Promise.allSettled([loadFavs(), loadReviewPool(), loadWordOrigins(), loadHome()]);
   try { trainRefreshHome(); } catch (e) {}
 }
 
@@ -390,9 +388,7 @@ async function loadReviewPool() {
 async function goHome() {
   stopPlay();
   if (RV_AUDIO) { RV_AUDIO.pause(); RV_AUDIO = null; }
-  await loadFavs();
-  await loadReviewPool();
-  await loadHome();
+  await Promise.allSettled([loadFavs(), loadReviewPool(), loadHome()]);
 }
 
 // switchView 学习屏内切换：当前材料 / 生词短语 / 生词 / 收藏列表
@@ -2007,6 +2003,7 @@ function toggleRT() {
 const AUDIO_DB = 'tingshuo-audio', AUDIO_STORE = 'audio';
 const AUDIO_MAX_BYTES = 150 * 1024 * 1024; // 上限 150MB，超出按最久未用淘汰
 let _adb = null;
+let AUDIO_CACHE_BYTES = null;
 function idbOpen() {
   if (_adb) return Promise.resolve(_adb);
   return new Promise((res, rej) => {
@@ -2044,6 +2041,7 @@ async function idbDel(id) {
       tx.objectStore(AUDIO_STORE).delete(id);
       tx.oncomplete = res; tx.onerror = res; tx.onabort = res;
     });
+    AUDIO_CACHE_BYTES = null;
   } catch {}
 }
 // 报障诊断钩子：控制台执行 __tsDbg().then(console.log) 打印本地音频缓存各键尺寸
@@ -2053,22 +2051,56 @@ window.__tsDbg = async () => {
 };
 async function idbPut(id, blob) {
   try {
+    const prev = await idbGet(id);
     const db = await idbOpen();
     await new Promise(res => {
       const tx = db.transaction(AUDIO_STORE, 'readwrite');
       tx.objectStore(AUDIO_STORE).put({ id, blob, size: blob.size, lastUsed: Date.now() });
       tx.oncomplete = res; tx.onerror = res; tx.onabort = res;
     });
-    // 超上限淘汰最久未用
+    // 总量未知时只扫描一次；后续按新增/替换量维护，超上限才全量淘汰。
+    if (AUDIO_CACHE_BYTES == null) {
+      const all = await _idbAll();
+      AUDIO_CACHE_BYTES = all.reduce((s, x) => s + (x.size || 0), 0);
+    } else {
+      AUDIO_CACHE_BYTES += blob.size - (prev && prev.size ? prev.size : 0);
+    }
+    if (AUDIO_CACHE_BYTES <= AUDIO_MAX_BYTES) return;
     const all = await _idbAll();
+    all.sort((a, b) => (a.lastUsed || 0) - (b.lastUsed || 0));
     let total = all.reduce((s, x) => s + (x.size || 0), 0);
-    if (total > AUDIO_MAX_BYTES) {
-      all.sort((a, b) => (a.lastUsed || 0) - (b.lastUsed || 0));
+    const tx = db.transaction(AUDIO_STORE, 'readwrite');
+    const st = tx.objectStore(AUDIO_STORE);
+    for (const x of all) { if (total <= AUDIO_MAX_BYTES) break; st.delete(x.id); total -= (x.size || 0); }
+    AUDIO_CACHE_BYTES = Math.max(0, total);
+  } catch {}
+}
+// 命中只更新 lastUsed，不重写音频 Blob，也不做全量扫描；批量合并短时间内的触达。
+let _idbTouchTimer = 0;
+const _idbTouchIds = new Set();
+function idbTouch(id) {
+  _idbTouchIds.add(id);
+  if (_idbTouchTimer) return;
+  _idbTouchTimer = setTimeout(async () => {
+    _idbTouchTimer = 0;
+    const ids = [..._idbTouchIds];
+    _idbTouchIds.clear();
+    if (!ids.length) return;
+    try {
+      const db = await idbOpen();
       const tx = db.transaction(AUDIO_STORE, 'readwrite');
       const st = tx.objectStore(AUDIO_STORE);
-      for (const x of all) { if (total <= AUDIO_MAX_BYTES) break; st.delete(x.id); total -= (x.size || 0); }
-    }
-  } catch {}
+      for (const key of ids) {
+        const rq = st.get(key);
+        rq.onsuccess = () => {
+          const rec = rq.result;
+          if (!rec) return;
+          rec.lastUsed = Date.now();
+          st.put(rec);
+        };
+      }
+    } catch {}
+  }, 4000);
 }
 async function idbClear() {
   try {
@@ -2077,18 +2109,20 @@ async function idbClear() {
       const tx = db.transaction(AUDIO_STORE, 'readwrite');
       tx.objectStore(AUDIO_STORE).clear(); tx.oncomplete = res; tx.onerror = res;
     });
+    AUDIO_CACHE_BYTES = 0;
   } catch {}
 }
 async function idbStats() {
   try {
     const all = await _idbAll();
-    return { count: all.length, bytes: all.reduce((s, x) => s + (x.size || 0), 0) };
+    AUDIO_CACHE_BYTES = all.reduce((s, x) => s + (x.size || 0), 0);
+    return { count: all.length, bytes: AUDIO_CACHE_BYTES };
   } catch { return { count: 0, bytes: 0 }; }
 }
 // 缓存优先取句子音频 blob URL
 async function audioBlobURL(audioId) {
   const hit = await idbGet(audioId);
-  if (hit && hit.blob && hit.blob.size >= 1024) { idbPut(audioId, hit.blob); return URL.createObjectURL(hit.blob); }
+  if (hit && hit.blob && hit.blob.size >= 1024) { idbTouch(audioId); return URL.createObjectURL(hit.blob); }
   const r = await fetchAuth('/api/v1/audio/' + audioId + '/file');
   if (!r.ok) throw new Error('音频获取失败 HTTP ' + r.status);
   const blob = await r.blob();
@@ -2099,15 +2133,18 @@ async function audioBlobURL(audioId) {
 // 清掉历史坏词音（2026-11-23 部屋 报障：服务端已是 へや，浏览器仍播旧音频）。
 function wordAudioKey(wordId, reading) { return 'w4:' + wordId + ':' + String(reading || '').trim(); }
 // 缓存优先取单词发音 blob URL
-async function wordAudioBlobURL(wordId, reading) {
+async function wordAudioBlobURL(wordId, reading, cacheOnly) {
   const key = wordAudioKey(wordId, reading);
   const hit = await idbGet(key);
-  if (hit && hit.blob && hit.blob.size >= 1024) { idbPut(key, hit.blob); return URL.createObjectURL(hit.blob); }
+  if (hit && hit.blob && hit.blob.size >= 1024) {
+    idbTouch(key);
+    return cacheOnly ? null : URL.createObjectURL(hit.blob);
+  }
   const r = await fetchAuth('/api/v1/word-study/' + wordId + '/audio');
   if (!r.ok) throw new Error(await audioErrMsg(r));
   const blob = await r.blob();
   idbPut(key, blob);
-  return URL.createObjectURL(blob);
+  return cacheOnly ? null : URL.createObjectURL(blob);
 }
 
 async function audioURL(s) {
@@ -2750,7 +2787,7 @@ async function wsPlayQuizSent(btn) {
   }
 }
 
-function wsPrefetchWord(wordId, reading) { wordAudioBlobURL(wordId, reading).catch(() => {}); }
+function wsPrefetchWord(wordId, reading) { wordAudioBlobURL(wordId, reading, true).catch(() => {}); }
 
 // wsPrefetchSent 渲染时只预热音频缓存不播放：无手势的自动播在安卓上易被静音卡死，
 // 预热后用户点 🎧 走本地缓存，play() 落在点击手势内，声音才出得来
@@ -4878,6 +4915,7 @@ async function sayAudio(text, btn, retry, ruby) {
     const hit = await idbGet(key);
     // 小于 1KB 的缓存块视为坏缓存（曾出现空/截断 blob 被照播成"没声音"）：丢弃重取
     if (hit && hit.blob && hit.blob.size >= 1024) {
+      idbTouch(key);
       url = URL.createObjectURL(hit.blob);
     } else {
       const r = await fetchAuth('/api/v1/audio/say', {
@@ -5230,7 +5268,7 @@ async function sayBlobURL(text, voice, ruby) {
   const key = voice ? 'say:' + voice + ':' + text
     : 'say:' + text + (spoken ? '|rb2:' + spoken : '');
   const hit = await idbGet(key);
-  if (hit && hit.blob && hit.blob.size >= 1024) { idbPut(key, hit.blob); return URL.createObjectURL(hit.blob); }
+  if (hit && hit.blob && hit.blob.size >= 1024) { idbTouch(key); return URL.createObjectURL(hit.blob); }
   const r = await fetchAuth('/api/v1/audio/say', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(spoken ? { text, ruby } : voice ? { text, voice } : { text }),
@@ -6195,7 +6233,7 @@ function qzPick(i) {
   api('/grammar/quiz/attempt', {
     method: 'POST',
     body: JSON.stringify({ question_id: q.id, chosen_text: chosen.text }),
-  }).catch(() => {});
+  }).catch(() => toast('成绩记录保存失败，答题结果仍保留在当前页面'));
 
   $('quiz-body').querySelectorAll('.quiz-opt').forEach((btn, idx) => {
     btn.disabled = true;
@@ -6796,7 +6834,7 @@ async function recAudio() {
     const hit = await idbGet('lec:' + id);
     if (hit && hit.blob && hit.blob.size > 1024) {
       blob = hit.blob;
-      idbPut('lec:' + id, blob);
+      idbTouch('lec:' + id);
     } else {
       const r = await fetchAuth('/api/v1/recitation/lessons/' + id + '/audio');
       if (!r.ok) throw new Error('音频获取失败 HTTP ' + r.status);
@@ -9583,6 +9621,7 @@ const ST_FEATURE_LABEL = {
   aiask: '问AI', notebook: '生词本', grammar: '语法本', quiz: '语法测验',
   recite: '课文本', 'recite-play': '课文练习', nbres: '生词本资源', game: '训练场',
   'pb-reader': '点读绘本',
+  'listen-play': '听力训练', train: '今日训练', videobook: '影视本',
 };
 const ST_SCREENS = new Set(Object.keys(ST_FEATURE_LABEL));
 const ST_GOALS = [10, 15, 20, 30, 45, 60, 90, 120];
@@ -10284,7 +10323,7 @@ function dictAudioKey(text, reading) { return 'dict:' + text + '|' + String(read
 async function dictAudioBlobURL(text, reading) {
   const key = dictAudioKey(text, reading);
   const hit = await idbGet(key);
-  if (hit && hit.blob && hit.blob.size >= 1024) { idbPut(key, hit.blob); return URL.createObjectURL(hit.blob); }
+  if (hit && hit.blob && hit.blob.size >= 1024) { idbTouch(key); return URL.createObjectURL(hit.blob); }
   let url = '/api/v1/dict/audio?text=' + encodeURIComponent(text);
   if (reading) url += '&reading=' + encodeURIComponent(reading);
   const r = await fetchAuth(url);
@@ -13157,7 +13196,7 @@ new MutationObserver(() => {
 // ============ 点读绘本 ============
 let PB_BOOKS = [], PB_FILTER = 'all', PB_BOOK = null, PB_PAGES = [];
 let PB_PAGEIDX = 0, PB_AUDIO = null, PB_SPEED = 1, PB_ZH = false, PB_HINT = false;
-let PB_SAVE_T = null, PB_SWIPE = null, PB_POP_H = null, PB_SAY_T = null;
+let PB_SAVE_T = null, PB_SWIPE = null, PB_POP_H = null, PB_SAY_T = null, PB_SAVE_WARNED = false;
 let PB_LIMIT = 60, PB_SEARCH = '';
 
 function pbFmt(sec) {
@@ -13266,11 +13305,17 @@ function pbSaveProgress() {
   api('/picturebooks/' + encodeURIComponent(PB_BOOK.id) + '/progress', {
     method: 'PUT', body: JSON.stringify({ last_page: page, finished }),
   }).then(() => {
+    PB_SAVE_WARNED = false;
     PB_BOOK.last_page = page;
     PB_BOOK.finished = PB_BOOK.finished || finished;
     const b = PB_BOOKS.find(x => x.id === PB_BOOK.id);
     if (b) { b.last_page = page; b.finished = PB_BOOK.finished; }
-  }).catch(() => {});
+  }).catch(() => {
+    if (!PB_SAVE_WARNED) {
+      PB_SAVE_WARNED = true;
+      toast('阅读进度未同步，请检查网络');
+    }
+  });
 }
 
 function pbToggleZh() {

@@ -392,46 +392,66 @@ func (h *Handler) Relations(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, httpx.Internal(err.Error()))
 		return
 	}
-	defer rows.Close()
-	items := []relItem{}
+	// 先读完并释放连接，避免解析目标时再占用一条连接。
+	type node struct{ typ, key string }
+	type relationRow struct {
+		src, dst        node
+		id, rel, reason string
+		evidence        []byte
+	}
+	var links []relationRow
 	for rows.Next() {
-		var id, srcType, srcKey, dstType, dstKey, rel, reason string
-		var evRaw []byte
-		if rows.Scan(&id, &srcType, &srcKey, &dstType, &dstKey, &rel, &reason, &evRaw) != nil {
-			continue
+		var link relationRow
+		if err := rows.Scan(&link.id, &link.src.typ, &link.src.key, &link.dst.typ, &link.dst.key,
+			&link.rel, &link.reason, &link.evidence); err != nil {
+			rows.Close()
+			httpx.Err(w, httpx.Internal(err.Error()))
+			return
 		}
-		otherType, otherKey, direction := srcType, srcKey, "in"
-		if srcType == typ && srcKey == key {
-			otherType, otherKey, direction = dstType, dstKey, "out"
+		links = append(links, link)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		httpx.Err(w, httpx.Internal(err.Error()))
+		return
+	}
+
+	items := make([]relItem, 0, len(links))
+	resolved := make(map[node]*targetMeta)
+	for _, link := range links {
+		other, direction := link.src, "in"
+		if link.src.typ == typ && link.src.key == key {
+			other, direction = link.dst, "out"
 		}
-		var target *targetMeta
-		if otherType == "grammar" {
-			target = h.resolveGrammarTarget(ctx, otherKey)
-		} else if strings.HasPrefix(otherKey, "dict:") {
-			var id int64
-			if _, e := fmt.Sscanf(otherKey, "dict:%d", &id); e == nil {
-				target = h.resolveDictTarget(ctx, id)
-			}
-		} else {
-			s, rd := otherKey, ""
-			if i := strings.Index(otherKey, "|"); i >= 0 {
-				s, rd = otherKey[:i], otherKey[i+1:]
-			}
-			target = h.resolveWordTarget(ctx, uid, s, rd)
-		}
+		target := resolved[other]
 		if target == nil {
-			continue
+			switch {
+			case other.typ == "grammar":
+				target = h.resolveGrammarTarget(ctx, other.key)
+			case strings.HasPrefix(other.key, "dict:"):
+				var id int64
+				if _, e := fmt.Sscanf(other.key, "dict:%d", &id); e == nil {
+					target = h.resolveDictTarget(ctx, id)
+				}
+			default:
+				s, rd, _ := strings.Cut(other.key, "|")
+				target = h.resolveWordTarget(ctx, uid, s, rd)
+			}
+			if target == nil {
+				continue
+			}
+			resolved[other] = target
 		}
-		label := relLabels[rel]
-		if rel == "prerequisite" && direction == "in" {
+		label := relLabels[link.rel]
+		if link.rel == "prerequisite" && direction == "in" {
 			label = "进阶"
 		}
 		var ev any
-		if len(evRaw) > 0 {
-			_ = json.Unmarshal(evRaw, &ev)
+		if len(link.evidence) > 0 {
+			_ = json.Unmarshal(link.evidence, &ev)
 		}
 		items = append(items, relItem{
-			ID: id, Rel: rel, Label: label, Direction: direction, Reason: reason, Evidence: ev, Target: target,
+			ID: link.id, Rel: link.rel, Label: label, Direction: direction, Reason: link.reason, Evidence: ev, Target: target,
 		})
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{

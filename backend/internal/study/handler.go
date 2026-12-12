@@ -35,6 +35,7 @@ var featureSet = map[string]bool{
 	"learn": true, "review": true, "library": true, "wordstudy": true,
 	"aiask": true, "notebook": true, "grammar": true, "quiz": true,
 	"recite": true, "recite-play": true, "nbres": true, "pb-reader": true,
+	"game": true, "listen-play": true, "train": true, "videobook": true,
 }
 
 var hourMilestones = []int64{10, 50, 100, 200, 500, 1000}
