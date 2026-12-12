@@ -4949,6 +4949,16 @@ async function sayAudio(text, btn, retry, ruby) {
 
 // ============ 问AI（句子/语法点上下文对话，MiniMax M3 最高思考）============
 let AI_CTX = null;  // 句子：{text, ruby_tokens, translation, word}；语法点：{kind:'grammar', point_id}
+let AI_ABORT = null;
+function aiSetBusy(on) {
+  const b = $('ai-send');
+  if (!b) return;
+  b.classList.toggle('stop', !!on);
+  b.textContent = on ? '■' : '↑';
+  b.title = on ? '停止生成' : '发送';
+  b.setAttribute('aria-label', on ? '停止生成' : '发送');
+  b.disabled = false;
+}
 
 async function openAiAsk(s, w, opts = {}) {
   AI_CTX = {
@@ -5135,8 +5145,9 @@ function mdRender(src) {
 }
 
 async function aiSend() {
+  if (AI_ABORT) { AI_ABORT.abort(); return; }
   const q = $('ai-q').value.trim();
-  if (!q || !AI_CTX || $('ai-send').disabled) return;
+  if (!q || !AI_CTX) return;
   $('ai-q').value = '';
   aiBubble('user', esc(q));
   aiRun(q, aiBubble('ai', ''));
@@ -5153,7 +5164,9 @@ async function aiRun(q, bub) {
   const thk = bub.querySelector('.ai-thinking');
   const live = bub.querySelector('.ai-thinklive');
   const rep = bub.querySelector('.ai-reply');
-  $('ai-send').disabled = true;
+  const ctl = new AbortController();
+  AI_ABORT = ctl;
+  aiSetBusy(true);
   let reply = '', reasoning = '';
   let replyFrame = null;
   try {
@@ -5161,6 +5174,7 @@ async function aiRun(q, bub) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + TOKEN },
       body: JSON.stringify({ ...AI_CTX, question: q }),
+      signal: ctl.signal,
     });
     if (!r.ok) {
       const j = await r.json().catch(() => null);
@@ -5222,6 +5236,16 @@ async function aiRun(q, bub) {
   } catch (e) {
     thk.style.display = 'none';
     live.remove();
+    if (e && e.name === 'AbortError') {
+      if (reply) {
+        rep.innerHTML = mdRender(reply) + '<div class="ai-stopped">已停止生成</div>';
+      } else {
+        rep.innerHTML = '<span class="hint">已停止生成。</span>';
+      }
+      if (!$('ai-q').value.trim()) $('ai-q').value = q;
+      $('ai-q').focus();
+      return;
+    }
     rep.innerHTML = '<span class="ai-err">请求失败：' + esc(e.message) + '</span>';
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -5231,7 +5255,8 @@ async function aiRun(q, bub) {
     rep.appendChild(btn);
   } finally {
     if (replyFrame !== null) cancelAnimationFrame(replyFrame);
-    $('ai-send').disabled = false;
+    AI_ABORT = null;
+    aiSetBusy(false);
   }
 }
 
@@ -6117,8 +6142,12 @@ async function startGraQuiz(opts = {}) {
 // qzStemHTML 渲染题干；「現在・将来」这类时态限定标色加粗，防止扫题漏看限定
 function qzStemHTML(q) {
   const marked = qzMarkStemKeys(q.stem_ruby);
-  const html = (marked && rubyHTML(marked)) || esc(q.stem);
-  return html.replace(/[_＿]{2,}/g, '<span class="quiz-blank">＿＿＿</span>');
+  if (!marked) return esc(q.stem).replace(/[_＿]{2,}/g, '<span class="quiz-blank">＿＿＿</span>');
+  return marked.map(t => {
+    const w = t[0] || '';
+    if (/^[_＿]{2,}$/.test(w)) return '<span class="quiz-blank">＿＿＿</span>';
+    return rubyHTML([t], true);
+  }).join('');
 }
 
 function qzMarkStemKeys(tokens) {
@@ -6419,7 +6448,7 @@ let REC_RUN_REVEAL = false;   // 当前句正在展示答案
 let REC_RUN_SEEN = false;     // 当前句看过答案（收起来也算）
 
 const REC_DESC = {
-  read: '点任意一句从头播放，句末自动停；点 ↻ 重听本句。',
+  read: '点任意一句从头播放，句末自动停；空格播放/暂停当前句，↓ 下一句。',
   recite: '先听一句，再凭首字提示回忆整句。想不起来可看答案，背完点「会背了」。',
   dict: '听整句，输入日语原文后按回车检查。汉字写对或假名读音写对都算通过。',
   listen: '整段连续播放，当前句自动高亮；播放条左侧可设置本课循环次数。手动滚动页面会暂停跟随，点播放恢复。',
@@ -10644,6 +10673,22 @@ $('rec-lines').addEventListener('click', e => {
 });
 addEventListener('wheel', () => { if (CUR_SCREEN === 'recite-play') REC_FOLLOW = false; }, { passive: true });
 addEventListener('touchmove', () => { if (CUR_SCREEN === 'recite-play') REC_FOLLOW = false; }, { passive: true });
+document.addEventListener('keydown', e => {
+  if (CUR_SCREEN !== 'recite-play' || !REC || REC_MODE !== 'read') return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
+  if (e.key === ' ' || e.code === 'Space') {
+    if (t && t.closest && t.closest('button, a, [role="button"]')) return;
+    e.preventDefault();
+    recToggle();
+    return;
+  }
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (REC_IDX < REC.lines.length - 1) recPlayAt(REC_IDX + 1, false);
+  }
+});
 
 // ---- 线上 nginx 的 CSP 是 script-src 'self'：内联 onclick/ontoggle 一律被拦（2026-11-06 实锤），
 // 渲染模板只写 data-act/data-arg，这里统一委托绑定 ----
