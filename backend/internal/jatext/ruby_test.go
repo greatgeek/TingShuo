@@ -138,3 +138,26 @@ func TestNormalizeKana(t *testing.T) {
 		t.Fatalf("空白应被移除: %q", got)
 	}
 }
+
+func TestNaniNanContext(t *testing.T) {
+	cases := []string{
+		"そうですか。何の試験ですか。",
+		"何でも聞いてください。",
+		"お名前は何と言いますか。",
+		"サイズは何ですか。",
+		"何という本ですか。",
+		"何て言った？",
+		"何だって？",
+		"何曜日ですか。",
+		"何でもある。",
+	}
+	for _, text := range cases {
+		got := Reading(text)
+		if strings.Contains(got, "なに") {
+			t.Fatalf("Reading(%q) = %q，何 仍读作 なに", text, got)
+		}
+		if !strings.Contains(got, "なん") {
+			t.Fatalf("Reading(%q) = %q，未读作 なん", text, got)
+		}
+	}
+}

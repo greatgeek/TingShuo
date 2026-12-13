@@ -72,10 +72,18 @@ var singleFix = map[string]string{
 
 // nextFix 由后一词元决定的读音（ okurigana 被拆出时）：[当前词元, 后一词元]。
 var nextFix = map[[2]string]string{
-	{"失", "くし"}: "な",
-	{"長", "い"}:  "なが",
-	{"何", "月"}:  "なん",
-	{"一", "ヶ月"}: "いっ",
+	{"失", "くし"}:  "な",
+	{"長", "い"}:   "なが",
+	{"何", "月"}:   "なん",
+	{"何", "の"}:   "なん",
+	{"何", "です"}:  "なん",
+	{"何", "でも"}:  "なん",
+	{"何", "と"}:   "なん",
+	{"何", "という"}: "なん",
+	{"何", "て"}:   "なん",
+	{"何", "だって"}: "なん",
+	{"何", "曜日"}:  "なん",
+	{"一", "ヶ月"}:  "いっ",
 }
 
 // BuildRubyTokens 对句子分词并输出振り仮名结构：
@@ -118,6 +126,12 @@ func BuildRubyTokens(text string) [][]any {
 		if i+1 < len(toks) {
 			if r, ok := nextFix[[2]string{toks[i].surface, toks[i+1].surface}]; ok {
 				toks[i].reading = r
+				continue
+			}
+			// kagome 偶尔把「何でも」拆成 何 + で + も。
+			if toks[i].surface == "何" && toks[i+1].surface == "で" &&
+				i+2 < len(toks) && toks[i+2].surface == "も" {
+				toks[i].reading = "なん"
 				continue
 			}
 		}
