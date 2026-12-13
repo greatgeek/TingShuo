@@ -34,6 +34,24 @@ func NewHandler(pool *pgxpool.Pool) *Handler {
 	return &Handler{pool: pool, client: &http.Client{Timeout: 300 * time.Second}}
 }
 
+// aiKeys 问AI 是流式请求，不能直接复用 llmclient 的非流式 fallback。
+func aiKeys() []string {
+	primary := os.Getenv("LLM_API_KEY")
+	fallback := strings.TrimSpace(os.Getenv("LLM_API_KEY_FALLBACK"))
+	if fallback == "" || fallback == primary {
+		return []string{primary}
+	}
+	return []string{primary, fallback}
+}
+
+func retryableLLMKeyStatus(code int) bool {
+	switch code {
+	case http.StatusPaymentRequired, http.StatusTooManyRequests, http.StatusUnauthorized, http.StatusForbidden:
+		return true
+	}
+	return false
+}
+
 type msg struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -298,13 +316,6 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 	b, _ := json.Marshal(body)
 	target := strings.TrimSuffix(os.Getenv("LLM_BASE_URL"), "/") + "/chat/completions"
 	start := time.Now()
-	hr, err := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(b))
-	if err != nil {
-		httpx.Err(w, httpx.Internal(err.Error()))
-		return
-	}
-	hr.Header.Set("Content-Type", "application/json")
-	hr.Header.Set("Authorization", "Bearer "+os.Getenv("LLM_API_KEY"))
 	release, ok := httpx.ReserveLLM(userID)
 	if !ok {
 		httpx.Err(w, httpx.NewError(429, "LLM_BUSY", "进行中的生成或问答过多，请稍后再试"))
@@ -322,16 +333,38 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, httpx.NewError(429, "QUOTA", "今日已达 100 问上限"))
 		return
 	}
-	resp, err := h.client.Do(hr)
-	if err != nil {
-		httpx.Err(w, httpx.BadGateway("AI 请求失败: "+err.Error()))
-		return
+	keys := aiKeys()
+	var resp *http.Response
+	for i, key := range keys {
+		hr, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(b))
+		if reqErr != nil {
+			httpx.Err(w, httpx.Internal(reqErr.Error()))
+			return
+		}
+		hr.Header.Set("Content-Type", "application/json")
+		hr.Header.Set("Authorization", "Bearer "+key)
+		resp, err = h.client.Do(hr)
+		if err != nil {
+			httpx.Err(w, httpx.BadGateway("AI 请求失败: "+err.Error()))
+			return
+		}
+		if resp.StatusCode == http.StatusOK {
+			break
+		}
+		status := resp.StatusCode
+		resp.Body.Close()
+		resp = nil
+		if i == len(keys)-1 || !retryableLLMKeyStatus(status) {
+			httpx.Err(w, httpx.BadGateway("AI 上游异常"))
+			return
+		}
+		slog.Warn("AI 主 key 不可用，改用备用 key", "status", status)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	if resp == nil {
 		httpx.Err(w, httpx.BadGateway("AI 上游异常"))
 		return
 	}
+	defer resp.Body.Close()
 
 	// SSE 代理：think=思考增量（前端实时滚动），text=正文增量，done=收尾
 	w.Header().Set("Content-Type", "text/event-stream")
