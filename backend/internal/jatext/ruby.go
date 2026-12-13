@@ -46,6 +46,8 @@ func loadRubyOverride() map[string]string {
 // （「この後」被拆成 この＋後(のち)，实读 このあと）。键为 [前一词元, 当前词元]。
 var readingFix = map[[2]string]string{
 	{"この", "後"}: "あと",
+	{"その", "後"}: "あと",
+	{"あの", "後"}: "あと",
 	{"の", "後"}:  "あと",
 	{"の", "方"}:  "かた",
 	{"この", "方"}: "かた",
@@ -65,9 +67,10 @@ var readingFix = map[[2]string]string{
 
 // singleFix 孤立词元读音纠正（无上下文歧义或语料中义项单一）。
 var singleFix = map[string]string{
-	"今":  "いま",
-	"他人": "たにん",
-	"形":  "かたち",
+	"今":   "いま",
+	"他人":  "たにん",
+	"形":   "かたち",
+	"その後": "そのあと",
 }
 
 // nextFix 由后一词元决定的读音（ okurigana 被拆出时）：[当前词元, 后一词元]。
@@ -134,6 +137,12 @@ func BuildRubyTokens(text string) [][]any {
 				toks[i].reading = "なん"
 				continue
 			}
+		}
+		// 「後」单独作时间名词读 あと；只有数量+後（三ヶ月後・一時間後）读 ご。
+		if toks[i].surface == "後" && toks[i].reading == "ご" &&
+			(i == 0 || !isAfterDuration(toks[i-1])) {
+			toks[i].reading = "あと"
+			continue
 		}
 		// 「時」：数词/何之后读 じ（三時・何時），其余读 とき（食べた時・小さい時）
 		if toks[i].surface == "時" && toks[i].reading != "" {
@@ -219,6 +228,14 @@ var rubyCounters = map[rune]bool{
 	'年': true, '月': true, '日': true, '時': true, '分': true, '秒': true, '回': true,
 	'度': true, '番': true, '号': true, '件': true, '曲': true, '話': true, '軒': true,
 	'泊': true, '着': true, '足': true, '頭': true, '羽': true, '組': true,
+}
+
+func isAfterDuration(t rubyTok) bool {
+	switch t.surface {
+	case "時間", "日", "ヶ月", "か月", "カ月", "月", "年", "週", "分", "秒", "晩", "学期":
+		return true
+	}
+	return isRubyNumeral(t)
 }
 
 func isRubyNumeral(t rubyTok) bool {

@@ -161,3 +161,21 @@ func TestNaniNanContext(t *testing.T) {
 		}
 	}
 }
+
+func TestAtoGoContext(t *testing.T) {
+	cases := []struct{ text, want string }{
+		{"その後、たくさん練習します。", "そのあと"},
+		{"後からトラブルないように。", "あとから"},
+		{"三ヶ月後には届く。", "さんかげつご"},
+		{"一時間後に迎えに行く。", "いちじかんご"},
+	}
+	for _, c := range cases {
+		got := Reading(c.text)
+		if !strings.Contains(got, c.want) {
+			t.Fatalf("Reading(%q) = %q，缺少 %q", c.text, got, c.want)
+		}
+	}
+	if strings.Contains(Reading("その後、たくさん練習します。"), "そのご") {
+		t.Fatal("その後 仍读作 そのご")
+	}
+}
