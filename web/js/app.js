@@ -7241,7 +7241,8 @@ async function recPlayAt(idx, continuous, silent) {
   if (!play.current() || !REC || REC.lines[idx] !== recLine()) return; // 等待期间用户已切到别的句子
   const l = REC.lines[idx];
   REC_STOP_AT = continuous ? null : recLineStop(idx, a);
-  a.currentTime = l.start_ms / 1000;
+  // 倍速播放提前 20ms 入点：避开 Chromium 在 1.25× 精确 seek 到某些 MP3 帧时卡住，并保留首辅音
+  a.currentTime = Math.max(0, l.start_ms / 1000 - (REC_RATE > 1 ? 0.02 : 0));
   a.playbackRate = REC_RATE;
   try {
     await playUnlock(a, play.signal);
