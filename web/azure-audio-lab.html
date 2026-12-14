@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azure 语音样片试听台</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; max-width: 720px; margin: 0 auto; padding: 20px 16px 60px; background: #f7f7f5; color: #222; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  p.sub { color: #777; font-size: 13px; margin: 0 0 20px; }
+  section { background: #fff; border: 1px solid #e6e4df; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+  h2 { font-size: 15px; margin: 0 0 4px; }
+  .note { color: #8a857c; font-size: 12.5px; margin: 0 0 10px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-top: 1px solid #f1efea; }
+  .row:first-of-type { border-top: none; }
+  .tag { flex: 0 0 118px; font-size: 13.5px; font-weight: 600; color: #444; }
+  .tag small { display: block; font-weight: 400; color: #999; font-size: 11.5px; }
+  audio { flex: 1; height: 36px; min-width: 0; }
+</style>
+</head>
+<body>
+<h1>Azure 语音样片试听台</h1>
+<p class="sub">第16课单词播客 · 音色与语速验收。全部为真实合成样片。</p>
+
+<section>
+  <h2>① Masaru 中文能力（当前待决）</h2>
+  <p class="note">Masaru 是日语母语男声，官方声明支持中文。听纯中文是否自然、混说是否露馅。</p>
+  <div class="row"><div class="tag">Masaru 纯中文<small>15 秒开场白</small></div><audio controls preload="none" src="azure-masaru-zh.mp3"></audio></div>
+  <div class="row"><div class="tag">Masaru 中日混说<small>10 秒</small></div><audio controls preload="none" src="azure-masaru-mix.mp3"></audio></div>
+  <div class="row"><div class="tag">Yunfan 纯中文<small>同级对照</small></div><audio controls preload="none" src="azure-yunfan-zh.mp3"></audio></div>
+  <div class="row"><div class="tag">Masaru 中文 +0%<small>基准语速参考</small></div><audio controls preload="none" src="azure-masaru-zh-r00.mp3"></audio></div>
+  <div class="row"><div class="tag">Masaru 混说 中文+30%<small>日语段 +0%</small></div><audio controls preload="none" src="azure-masaru-mix-zh30.mp3"></audio></div>
+  <div class="row"><div class="tag">Masaru 混说 中文+40%<small>日语段 +0%</small></div><audio controls preload="none" src="azure-masaru-mix-zh40.mp3"></audio></div>
+</section>
+
+<section>
+  <h2>② 男声候选（旭东音色）</h2>
+  <p class="note">同一段内容：两句日语加一句中文，方便直比音色。</p>
+  <div class="row"><div class="tag">Yunfan 云帆<small>现默认</small></div><audio controls preload="none" src="azure-male-yunfan.mp3"></audio></div>
+  <div class="row"><div class="tag">Yunyi 云逸</div><audio controls preload="none" src="azure-male-yunyi.mp3"></audio></div>
+  <div class="row"><div class="tag">Masaru マサル<small>日语母语</small></div><audio controls preload="none" src="azure-male-masaru.mp3"></audio></div>
+  <div class="row"><div class="tag">Andrew<small>英文区</small></div><audio controls preload="none" src="azure-male-andrew.mp3"></audio></div>
+  <div class="row"><div class="tag">Brian<small>英文区</small></div><audio controls preload="none" src="azure-male-brian.mp3"></audio></div>
+</section>
+
+<section>
+  <h2>③ 日语语速档位</h2>
+  <p class="note">同一句混说。中文固定 +20%；比较日语片段 +20% / +10% / +0% 哪个顺耳。</p>
+  <div class="row"><div class="tag">日语 +20%<small>和中文一样快</small></div><audio controls preload="none" src="azure-ja-rate-20.mp3"></audio></div>
+  <div class="row"><div class="tag">日语 +10%<small>当前默认</small></div><audio controls preload="none" src="azure-ja-rate-10.mp3"></audio></div>
+  <div class="row"><div class="tag">日语 +0%<small>原速</small></div><audio controls preload="none" src="azure-ja-rate-00.mp3"></audio></div>
+</section>
+
+<section>
+  <h2>④ 混说音色组合（A–D）</h2>
+  <p class="note">女声 思思 × 男声 旭东 的四组搭配。</p>
+  <div class="row"><div class="tag">组合 A<small>晓晓 + 云帆</small></div><audio controls preload="none" src="azure-mix-a.mp3"></audio></div>
+  <div class="row"><div class="tag">组合 B<small>晓辰 + 云逸</small></div><audio controls preload="none" src="azure-mix-b.mp3"></audio></div>
+  <div class="row"><div class="tag">组合 C<small>晓晓 + Masaru</small></div><audio controls preload="none" src="azure-mix-c.mp3"></audio></div>
+  <div class="row"><div class="tag">组合 D<small>Ava + Andrew</small></div><audio controls preload="none" src="azure-mix-d.mp3"></audio></div>
+</section>
+
+<section>
+  <h2>⑤ 气口停顿（行内标点处加停顿）</h2>
+  <p class="note">同一句台词三档对比：v0=现在的样子（无行内停顿），v1=标点后停 200ms，v2=停 350ms。先听思思句，再听旭东句。</p>
+  <div class="row"><div class="tag">思思 · v0 无停顿<small>当前线上效果</small></div><audio controls preload="none" src="azure-pause-l0-v0.mp3"></audio></div>
+  <div class="row"><div class="tag">思思 · v1 停200ms</div><audio controls preload="none" src="azure-pause-l0-v1.mp3"></audio></div>
+  <div class="row"><div class="tag">思思 · v2 停350ms</div><audio controls preload="none" src="azure-pause-l0-v2.mp3"></audio></div>
+  <div class="row"><div class="tag">旭东 · v0 无停顿<small>当前线上效果</small></div><audio controls preload="none" src="azure-pause-l1-v0.mp3"></audio></div>
+  <div class="row"><div class="tag">旭东 · v1 停200ms</div><audio controls preload="none" src="azure-pause-l1-v1.mp3"></audio></div>
+  <div class="row"><div class="tag">旭东 · v2 停350ms</div><audio controls preload="none" src="azure-pause-l1-v2.mp3"></audio></div>
+</section>
+
+<section>
+  <h2>⑥ 中文语速提速（气口 350ms 保持）</h2>
+  <p class="note">现役 vs 快一档 vs 快两档。同上一句台词。</p>
+  <div class="row"><div class="tag">思思 · 现役 +20%</div><audio controls preload="none" src="azure-pause-l0-v2.mp3"></audio></div>
+  <div class="row"><div class="tag">思思 · 快一档 +30%</div><audio controls preload="none" src="azure-rate-l0-p1.mp3"></audio></div>
+  <div class="row"><div class="tag">思思 · 快两档 +40%</div><audio controls preload="none" src="azure-rate-l0-p2.mp3"></audio></div>
+  <div class="row"><div class="tag">旭东 · 现役 +30%</div><audio controls preload="none" src="azure-pause-l1-v2.mp3"></audio></div>
+  <div class="row"><div class="tag">旭东 · 快一档 +40%</div><audio controls preload="none" src="azure-rate-l1-p1.mp3"></audio></div>
+  <div class="row"><div class="tag">旭东 · 快两档 +50%</div><audio controls preload="none" src="azure-rate-l1-p2.mp3"></audio></div>
+</section>
+</body>
+</html>

@@ -1,0 +1,404 @@
+{
+  "episodes": [
+    {
+      "number": "01",
+      "title": "第16课·会话用词（上）",
+      "duration_ms": 870648,
+      "word_count": 9,
+      "src": "ep01.mp3",
+      "meta": "ep01.json",
+      "words": [
+        {
+          "surface": "サークル",
+          "reading": "サークル",
+          "meaning": "社团"
+        },
+        {
+          "surface": "仲間",
+          "reading": "なかま",
+          "meaning": "伙伴"
+        },
+        {
+          "surface": "たち",
+          "reading": "たち",
+          "meaning": "们"
+        },
+        {
+          "surface": "花見",
+          "reading": "はなみ",
+          "meaning": "赏花"
+        },
+        {
+          "surface": "講演会",
+          "reading": "こうえんかい",
+          "meaning": "演讲会"
+        },
+        {
+          "surface": "ウェブサイト",
+          "reading": "ウェブサイト",
+          "meaning": "网站"
+        },
+        {
+          "surface": "参加",
+          "reading": "さんか",
+          "meaning": "参加"
+        },
+        {
+          "surface": "申し込み",
+          "reading": "もうしこみ",
+          "meaning": "申请"
+        },
+        {
+          "surface": "当選",
+          "reading": "とうせん",
+          "meaning": "中选"
+        }
+      ]
+    },
+    {
+      "number": "02",
+      "title": "第16课·会话用词（下）",
+      "duration_ms": 875592,
+      "word_count": 9,
+      "src": "ep02.mp3",
+      "meta": "ep02.json",
+      "words": [
+        {
+          "surface": "届く",
+          "reading": "とどく",
+          "meaning": "送达"
+        },
+        {
+          "surface": "始まる",
+          "reading": "はじまる",
+          "meaning": "开始"
+        },
+        {
+          "surface": "出発",
+          "reading": "しゅっぱつ",
+          "meaning": "出发"
+        },
+        {
+          "surface": "ところで",
+          "reading": "ところで",
+          "meaning": "话说"
+        },
+        {
+          "surface": "家",
+          "reading": "うち",
+          "meaning": "家"
+        },
+        {
+          "surface": "何冊",
+          "reading": "なんさつ",
+          "meaning": "几册"
+        },
+        {
+          "surface": "サイン",
+          "reading": "サイン",
+          "meaning": "签名"
+        },
+        {
+          "surface": "歩く",
+          "reading": "あるく",
+          "meaning": "走路"
+        },
+        {
+          "surface": "相談",
+          "reading": "そうだん",
+          "meaning": "商量"
+        }
+      ]
+    },
+    {
+      "number": "03",
+      "title": "第16课·语法用词（上）",
+      "duration_ms": 899712,
+      "word_count": 13,
+      "src": "ep03.mp3",
+      "meta": "ep03.json",
+      "words": [
+        {
+          "surface": "散歩",
+          "reading": "さんぽ",
+          "meaning": "散步"
+        },
+        {
+          "surface": "届ける",
+          "reading": "とどける",
+          "meaning": "送交"
+        },
+        {
+          "surface": "考える",
+          "reading": "かんがえる",
+          "meaning": "思考"
+        },
+        {
+          "surface": "パワーポイント",
+          "reading": "パワーポイント",
+          "meaning": "幻灯片"
+        },
+        {
+          "surface": "音楽",
+          "reading": "おんがく",
+          "meaning": "音乐"
+        },
+        {
+          "surface": "議論",
+          "reading": "ぎろん",
+          "meaning": "讨论"
+        },
+        {
+          "surface": "続く",
+          "reading": "つづく",
+          "meaning": "继续"
+        },
+        {
+          "surface": "日系企業",
+          "reading": "にっけいきぎょう",
+          "meaning": "日企"
+        },
+        {
+          "surface": "企業",
+          "reading": "きぎょう",
+          "meaning": "企业"
+        },
+        {
+          "surface": "社",
+          "reading": "しゃ",
+          "meaning": "家（公司）"
+        },
+        {
+          "surface": "訪問",
+          "reading": "ほうもん",
+          "meaning": "拜访"
+        },
+        {
+          "surface": "何度",
+          "reading": "なんど",
+          "meaning": "几次"
+        },
+        {
+          "surface": "大事",
+          "reading": "だいじ",
+          "meaning": "重要"
+        }
+      ]
+    },
+    {
+      "number": "04",
+      "title": "第16课·语法用词（下）",
+      "duration_ms": 921648,
+      "word_count": 13,
+      "src": "ep04.mp3",
+      "meta": "ep04.json",
+      "words": [
+        {
+          "surface": "タバコ",
+          "reading": "タバコ",
+          "meaning": "香烟"
+        },
+        {
+          "surface": "止める",
+          "reading": "やめる",
+          "meaning": "戒除"
+        },
+        {
+          "surface": "体",
+          "reading": "からだ",
+          "meaning": "身体"
+        },
+        {
+          "surface": "悪い",
+          "reading": "わるい",
+          "meaning": "不好"
+        },
+        {
+          "surface": "海外",
+          "reading": "かいがい",
+          "meaning": "海外"
+        },
+        {
+          "surface": "タオル",
+          "reading": "タオル",
+          "meaning": "毛巾"
+        },
+        {
+          "surface": "期末",
+          "reading": "きまつ",
+          "meaning": "期末"
+        },
+        {
+          "surface": "お腹",
+          "reading": "おなか",
+          "meaning": "肚子"
+        },
+        {
+          "surface": "痛い",
+          "reading": "いたい",
+          "meaning": "疼"
+        },
+        {
+          "surface": "限",
+          "reading": "げん",
+          "meaning": "第…节"
+        },
+        {
+          "surface": "結果",
+          "reading": "けっか",
+          "meaning": "结果"
+        },
+        {
+          "surface": "勝つ",
+          "reading": "かつ",
+          "meaning": "赢"
+        },
+        {
+          "surface": "スパイダーマン",
+          "reading": "スパイダーマン",
+          "meaning": "蜘蛛侠"
+        }
+      ]
+    },
+    {
+      "number": "05",
+      "title": "第16课·习题用词（上）",
+      "duration_ms": 888168,
+      "word_count": 12,
+      "src": "ep05.mp3",
+      "meta": "ep05.json",
+      "words": [
+        {
+          "surface": "スーパー",
+          "reading": "スーパー",
+          "meaning": "超市"
+        },
+        {
+          "surface": "林檎",
+          "reading": "りんご",
+          "meaning": "苹果"
+        },
+        {
+          "surface": "アイス",
+          "reading": "アイス",
+          "meaning": "冰淇淋"
+        },
+        {
+          "surface": "顔色",
+          "reading": "かおいろ",
+          "meaning": "脸色"
+        },
+        {
+          "surface": "頭",
+          "reading": "あたま",
+          "meaning": "头"
+        },
+        {
+          "surface": "薬",
+          "reading": "くすり",
+          "meaning": "药"
+        },
+        {
+          "surface": "病院",
+          "reading": "びょういん",
+          "meaning": "医院"
+        },
+        {
+          "surface": "博物館",
+          "reading": "はくぶつかん",
+          "meaning": "博物馆"
+        },
+        {
+          "surface": "残業",
+          "reading": "ざんぎょう",
+          "meaning": "加班"
+        },
+        {
+          "surface": "やっぱり",
+          "reading": "やっぱり",
+          "meaning": "果然"
+        },
+        {
+          "surface": "上野公園",
+          "reading": "うえのこうえん",
+          "meaning": "上野公园"
+        },
+        {
+          "surface": "体育館",
+          "reading": "たいいくかん",
+          "meaning": "体育馆"
+        }
+      ]
+    },
+    {
+      "number": "06",
+      "title": "第16课·习题用词（下）＋拓展",
+      "duration_ms": 898080,
+      "word_count": 12,
+      "src": "ep06.mp3",
+      "meta": "ep06.json",
+      "words": [
+        {
+          "surface": "ジュース",
+          "reading": "ジュース",
+          "meaning": "果汁"
+        },
+        {
+          "surface": "財布",
+          "reading": "さいふ",
+          "meaning": "钱包"
+        },
+        {
+          "surface": "患者",
+          "reading": "かんじゃ",
+          "meaning": "患者"
+        },
+        {
+          "surface": "コンサート",
+          "reading": "コンサート",
+          "meaning": "音乐会"
+        },
+        {
+          "surface": "新幹線",
+          "reading": "しんかんせん",
+          "meaning": "新干线"
+        },
+        {
+          "surface": "サマーセール",
+          "reading": "サマーセール",
+          "meaning": "夏季打折"
+        },
+        {
+          "surface": "ドレス",
+          "reading": "ドレス",
+          "meaning": "洋装"
+        },
+        {
+          "surface": "グッズ",
+          "reading": "グッズ",
+          "meaning": "商品"
+        },
+        {
+          "surface": "3限",
+          "reading": "さんげん",
+          "meaning": "第3节课"
+        },
+        {
+          "surface": "3時",
+          "reading": "さんじ",
+          "meaning": "3点钟"
+        },
+        {
+          "surface": "1時半",
+          "reading": "いちじはん",
+          "meaning": "1点半"
+        },
+        {
+          "surface": "〜よね",
+          "reading": "〜よね",
+          "meaning": "…吧"
+        }
+      ]
+    }
+  ]
+}

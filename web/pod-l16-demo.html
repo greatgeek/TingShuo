@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>第16课 · 单词播客</title>
+  <link rel="stylesheet" href="./css/style.css">
+  <style>
+    .pod-demo {
+      --paper: #F5F1E8; --ink: #241F19; --accent: #B8402C; --jade: #2E6B57; --line: #E6DFD1;
+      --surface: #FFFDF8; --soft: #F8F4EB; --muted: #6E6658; --red-wash: #F8EDE5; --green-wash: #EAF0E7;
+      --serif: "Yu Mincho", "Songti SC", "SimSun", serif;
+      color: var(--ink); background: var(--paper); font: 15px/1.55 "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      display: block; min-height: 100dvh;
+    }
+    .pod-demo *, .pod-demo *::before, .pod-demo *::after { box-sizing: border-box; }
+    .pod-demo button, .pod-demo summary, .pod-demo input { -webkit-tap-highlight-color: transparent; }
+    .pod-demo button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+    .pod-demo :is(button, summary, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .pod-demo [hidden] { display: none !important; }
+    .pod-demo .frame-shell {
+      display: flex; flex-direction: column; max-width: 560px; min-height: 100dvh; margin: auto;
+      border-inline: 1px solid var(--line); background: #F9F6EE; box-shadow: 0 14px 64px -40px #241f1960;
+    }
+    .pod-demo .app-bar { padding: 16px clamp(14px, 5vw, 26px); border-bottom: 1px solid var(--line); font-size: 13px; }
+    .pod-demo .app-bar span { color: var(--accent); margin-right: 9px; }
+    .pod-demo .notebook { padding: 34px clamp(14px, 5vw, 26px) 28px; }
+    .pod-demo h1, .pod-demo h2, .pod-demo .lesson-name, .pod-demo .art-title { font-family: var(--serif); }
+    .pod-demo h1 { font-size: 34px; margin: 0 0 4px; }
+    .pod-demo h2 { font-size: 26px; line-height: 1.25; margin: 0; }
+    .pod-demo .muted { color: var(--muted); font-size: 12px; }
+    .pod-demo .tree { margin-top: 22px; border: 1px solid var(--line); background: var(--surface); border-radius: 20px; overflow: hidden; }
+    .pod-demo .tree-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 4px; min-height: 58px; padding: 8px 9px; }
+    .pod-demo .tree-row.child { grid-template-columns: minmax(0, 1fr) auto auto auto; border-top: 1px solid var(--line); padding-left: 28px; font-size: 13px; }
+    .pod-demo .tree-row.child span:first-child { min-width: 0; }
+    .pod-demo .tree-row.child span:first-child::before { content: '└'; margin-right: 5px; color: var(--muted); }
+    .pod-demo .count { text-align: right; min-width: 26px; }
+    .pod-demo .tree-toggle { text-align: left; font-weight: 700; min-height: 36px; white-space: nowrap; }
+    .pod-demo .lesson-name { font-size: 19px; }
+    .pod-demo .tree-toggle::before { content: '▾'; display: inline-block; width: 18px; color: var(--muted); }
+    .pod-demo .tree-toggle[aria-expanded="false"]::before { content: '▸'; }
+    .pod-demo .chip {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px;
+      border-radius: 999px; border: 1px solid var(--line); padding: 4px 11px;
+      background: var(--surface); font-size: 12px; white-space: nowrap; transition: background .18s;
+    }
+    .pod-demo .chip:hover, .pod-demo .icon:hover, .pod-demo .word:hover { background: var(--soft); }
+    .pod-demo .chip.tint, .pod-demo .chip[aria-pressed="true"] { background: var(--red-wash); color: var(--accent); border-color: #EAD0C4; }
+    .pod-demo .chip.primary { background: var(--accent); color: #FFFDF8; border-color: var(--accent); font-weight: 700; }
+    .pod-demo .chip:disabled { cursor: default; opacity: .6; }
+    .pod-demo .icon { min-width: 32px; min-height: 36px; border-radius: 999px; color: var(--muted); }
+    .pod-demo .headphones { width: 15px; height: 15px; vertical-align: middle; flex: none; }
+    .pod-demo .footnote { margin-top: auto; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); text-align: center; }
+    .pod-demo .sheet {
+      position: fixed; inset: 0; width: min(560px, calc(100% - 32px)); max-width: none;
+      max-height: min(760px, calc(100dvh - 32px)); height: max-content; margin: auto; padding: 0;
+      overflow: hidden; color: var(--ink); background: var(--paper); border: 1px solid var(--line);
+      border-radius: 20px; box-shadow: 0 22px 68px -25px #241f1980;
+    }
+    .pod-demo .sheet[open] { display: flex; flex-direction: column; animation: pod-enter .18s ease-out both; }
+    .pod-demo .sheet::backdrop { background: #241f1968; animation: pod-dim .18s ease-out both; }
+    .pod-demo .sheet.closing { animation: pod-exit .18s ease-in both; }
+    .pod-demo .sheet.closing::backdrop { animation: pod-undim .18s ease-in both; }
+    @keyframes pod-enter { from { opacity: 0; transform: translateY(var(--sheet-shift, 12px)); } }
+    @keyframes pod-exit { to { opacity: 0; transform: translateY(var(--sheet-shift, 12px)); } }
+    @keyframes pod-dim { from { opacity: 0; } }
+    @keyframes pod-undim { to { opacity: 0; } }
+    .pod-demo .sheet-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
+    .pod-demo .sheet-bar .actions { display: flex; gap: 6px; }
+    .pod-demo .sheet-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 22px; }
+    .pod-demo .art {
+      position: relative; overflow: hidden; isolation: isolate; display: flex; flex-direction: column; justify-content: end; gap: 4px;
+      min-height: 128px; padding: 17px; margin-bottom: 13px; border: 1px solid #DED4C0;
+      border-radius: 14px; background: linear-gradient(115deg, #F7EBDD, #EFE7D5);
+    }
+    .pod-demo .art::after { content: ''; position: absolute; z-index: -1; width: 224px; height: 224px; right: -22px; top: -62px; border-radius: 50%; background: repeating-radial-gradient(circle, #b8402c23 0 1px, transparent 1px 11px); }
+    .pod-demo .art-icon { color: var(--accent); }
+    .pod-demo .art-title { font-size: clamp(23px, 6vw, 30px); font-weight: 700; line-height: 1.25; }
+    .pod-demo .series-bar { display: flex; gap: 4px; margin-top: 10px; }
+    .pod-demo .series-bar i { flex: 1; height: 4px; border-radius: 999px; background: #241F1917; overflow: hidden; }
+    .pod-demo .series-bar i.fill { background: var(--jade); }
+    .pod-demo .series-bar i.part::after { content: ''; display: block; height: 100%; width: var(--fill); background: var(--accent); border-radius: inherit; }
+    .pod-demo .resume-bar { width: 100%; display: flex; align-items: center; gap: 11px; margin-bottom: 13px; padding: 11px 13px; border-radius: 14px; background: var(--ink); color: var(--surface); text-align: left; }
+    .pod-demo .resume-bar[hidden] { display: none; }
+    .pod-demo .resume-play { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: #FFF8EE; font-size: 12px; }
+    .pod-demo .resume-text { flex: 1; min-width: 0; }
+    .pod-demo .resume-text strong { display: block; font-size: 14px; }
+    .pod-demo .resume-text .muted { display: block; margin-top: 1px; color: #F5F1E8B3; }
+    .pod-demo .resume-track { display: block; margin-top: 6px; height: 3px; border-radius: 999px; background: #F5F1E826; overflow: hidden; }
+    .pod-demo .resume-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+    .pod-demo .episode-list, .pod-demo .words, .pod-demo .transcript { list-style: none; padding: 0; margin: 0; }
+    .pod-demo .episode-list { display: grid; gap: 7px; }
+    .pod-demo .episode { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 1px 2px #241f190a; }
+    .pod-demo .episode-row { display: flex; align-items: center; gap: 8px; padding: 8px; }
+    .pod-demo .episode .episode-name { display: flex; gap: 9px; align-items: center; text-align: left; flex: 1; min-width: 0; min-height: 42px; }
+    .pod-demo .episode-name:is(button):hover strong { color: var(--accent); }
+    .pod-demo .episode-name small { display: block; }
+    .pod-demo .episode-name strong { display: block; font-size: 14px; }
+    .pod-demo .index { flex: none; display: grid; place-items: center; width: 36px; height: 38px; border-radius: 10px; background: var(--soft); color: var(--accent); font: 700 17px var(--serif); }
+    .pod-demo .status { flex: none; border-radius: 999px; padding: 4px 8px; color: var(--muted); background: var(--soft); font-size: 11px; white-space: nowrap; }
+    .pod-demo .status.done { color: var(--jade); background: var(--green-wash); }
+    .pod-demo .status.active { color: var(--accent); background: var(--red-wash); }
+    .pod-demo .player { padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+    .pod-demo .seek { display: block; width: 100%; height: 30px; accent-color: var(--accent); cursor: pointer; }
+    .pod-demo .times, .pod-demo .caption-label, .pod-demo .controls, .pod-demo .options { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .pod-demo .times { font-variant-numeric: tabular-nums; }
+    .pod-demo .controls { justify-content: center; margin: 8px 0 12px; }
+    .pod-demo .controls .primary { min-width: 76px; min-height: 42px; }
+    .pod-demo .options { justify-content: center; flex-wrap: wrap; }
+    .pod-demo .sleep-note { text-align: center; color: var(--jade); margin-top: 6px; }
+    .pod-demo .captions { margin: 10px 0; padding: 14px; min-height: 135px; background: var(--soft); border: 1px solid var(--line); border-radius: 14px; }
+    .pod-demo .caption-label { flex-wrap: wrap; margin-bottom: 9px; }
+    .pod-demo #dialogue { height: 150px; overflow: hidden; }
+    .pod-demo .cue.current span { font-weight: 700; }
+    .pod-demo .cue { display: grid; grid-template-columns: 38px 1fr; align-items: baseline; gap: 5px; color: var(--muted); margin-top: 5px; }
+    .pod-demo .cue.current { color: var(--ink); }
+    .pod-demo .cue strong { color: var(--jade); font-size: 12px; }
+    .pod-demo .cue.current strong { color: var(--accent); }
+    .pod-demo .fold { margin-top: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+    .pod-demo .fold summary { padding: 10px 13px; cursor: pointer; font-size: 14px; }
+    .pod-demo .fold ol { padding: 0 12px 8px; }
+    .pod-demo .word, .pod-demo .transcript li { width: 100%; display: grid; gap: 6px; align-items: baseline; border-top: 1px solid var(--line); padding: 8px 2px; text-align: left; }
+    .pod-demo button.word { border-top: 1px solid var(--line); font-size: 13px; grid-template-columns: 22px minmax(0, 1fr) minmax(0, .95fr) minmax(0, .85fr); }
+    .pod-demo .word span { overflow-wrap: anywhere; }
+    .pod-demo .transcript li { grid-template-columns: 38px 1fr; font-size: 13px; }
+    .pod-demo .transcript strong { color: var(--jade); }
+    .pod-demo .toast {
+      position: fixed; z-index: 50; bottom: calc(19px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+      width: max-content; max-width: calc(100% - 36px); padding: 8px 16px; pointer-events: none;
+      border-radius: 999px; background: var(--ink); color: var(--surface); font-size: 13px; box-shadow: 0 6px 20px #241f1930;
+    }
+    .pod-demo .toast:empty { visibility: hidden; }
+    @media (max-width: 600px) {
+      .pod-demo .frame-shell { border-inline: 0; }
+      .pod-demo .sheet {
+        --sheet-shift: 24px; inset: auto 0 0; margin: 0; width: 100%; height: 92dvh; max-height: 92dvh;
+        border-radius: 20px 20px 0 0; border-bottom: 0;
+      }
+      .pod-demo .sheet-bar { padding: 10px 13px; }
+      .pod-demo .sheet-scroll { padding: 13px 12px calc(20px + env(safe-area-inset-bottom)); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pod-demo .sheet[open], .pod-demo .sheet::backdrop { animation-duration: .001s; }
+    }
+  </style>
+</head>
+<body class="pod-demo">
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute">
+    <symbol id="headphones" viewBox="0 0 24 24">
+      <path d="M4 14v-2a8 8 0 0 1 16 0v2M4 13h2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 1-2Zm16 0h-2a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-1-2Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </svg>
+  <main class="frame-shell">
+    <div class="app-bar"><span aria-hidden="true">听说</span><strong>生词本</strong></div>
+    <section class="notebook" aria-labelledby="notebook-title">
+      <h1 id="notebook-title">生词本</h1>
+      <p class="muted">第16课 · 68 个单词</p>
+      <div class="tree">
+        <div class="tree-row">
+          <button type="button" class="tree-toggle" id="tree-toggle" aria-expanded="true" aria-controls="subfolders"><span class="lesson-name">第16课</span></button>
+          <button type="button" class="chip tint" id="open-podcast" aria-haspopup="dialog">
+            <svg class="headphones" aria-hidden="true"><use href="#headphones"></use></svg><span id="entry-progress">播客</span>
+          </button>
+          <button type="button" class="icon" data-tree-action="添加单词" aria-label="向第16课添加单词">+</button>
+          <button type="button" class="icon" data-tree-action="复制目录" aria-label="复制第16课目录">⧉</button>
+          <span class="muted count">68词</span>
+        </div>
+        <div id="subfolders"></div>
+      </div>
+    </section>
+    <footer class="muted footnote">刷新页面后收听进度会重置</footer>
+  </main>
+
+  <dialog class="sheet" id="podcast" aria-labelledby="sheet-title">
+    <div class="sheet-bar">
+      <button type="button" class="chip" id="back" hidden>‹ 节目单</button>
+      <h2 id="sheet-title" tabindex="-1">节目单</h2>
+      <div class="actions">
+        <button type="button" class="chip" id="pip" hidden>画中画</button>
+        <button type="button" class="icon" id="close" aria-label="关闭播客">×</button>
+      </div>
+    </div>
+    <div class="sheet-scroll" id="sheet-scroll">
+      <section id="schedule" aria-label="第16课节目单">
+        <div class="art">
+          <svg class="headphones art-icon" aria-hidden="true"><use href="#headphones"></use></svg>
+          <p class="art-title">第16课 · 单词播客</p>
+          <p class="muted" id="series-progress">68 个单词 · 6 集 · 已听完 0 集</p>
+          <div class="series-bar" id="series-bar" aria-hidden="true"></div>
+        </div>
+        <button type="button" class="resume-bar" id="resume" hidden>
+          <span class="resume-play" aria-hidden="true">▶</span>
+          <span class="resume-text">
+            <strong id="resume-title"></strong>
+            <span class="muted" id="resume-meta"></span>
+            <span class="resume-track" aria-hidden="true"><span class="resume-fill" id="resume-fill"></span></span>
+          </span>
+        </button>
+        <ol class="episode-list" id="episode-list"></ol>
+      </section>
+      <section id="player-view" aria-labelledby="playing-title" hidden>
+        <div class="art">
+          <p class="muted" id="playing-episode"></p>
+          <h3 class="art-title" id="playing-title"></h3>
+          <p class="muted">思思 × 旭东</p>
+        </div>
+        <div class="player">
+          <audio id="episode-audio" preload="metadata" hidden></audio>
+          <input class="seek" id="seek" type="range" min="0" value="0" step="0.1" aria-label="播放进度">
+          <div class="muted times"><span id="elapsed"></span><span id="duration"></span></div>
+          <div class="controls">
+            <button type="button" class="chip" id="rewind" aria-label="后退10秒">−10 秒</button>
+            <button type="button" class="chip primary" id="play-toggle"></button>
+            <button type="button" class="chip" id="forward" aria-label="前进10秒">+10 秒</button>
+          </div>
+          <div class="options">
+            <button type="button" class="chip" id="speed"></button>
+            <button type="button" class="chip" id="sleep" aria-pressed="false">睡前</button>
+            <button type="button" class="chip" id="continuous" aria-pressed="false">连续播放</button>
+          </div>
+          <p class="muted sleep-note" id="sleep-note" hidden>播完本集停止</p>
+        </div>
+        <section class="captions" aria-label="当前讲解">
+          <div class="muted caption-label"><span id="word-position"></span><span id="current-word" lang="ja"></span></div>
+          <div id="dialogue"></div>
+          <div class="quiz" id="quiz" hidden></div>
+        </section>
+        <details class="fold" id="words-fold">
+          <summary>本集词单</summary>
+          <ol class="words" id="words"></ol>
+        </details>
+        <details class="fold" id="transcript-fold">
+          <summary>完整对话稿</summary>
+          <ol class="transcript" id="transcript"></ol>
+        </details>
+      </section>
+    </div>
+    <div class="toast" id="sheet-toast" role="status"></div>
+  </dialog>
+  <div class="toast" id="page-toast" role="status"></div>
+
+  <script src="l16-pod/demo-app.js"></script>
+</body>
+</html>

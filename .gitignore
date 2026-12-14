@@ -47,3 +47,9 @@ web/media/videobook/
 web/media/pibo/
 tools/pibo/out/
 tools/pibo/__pycache__/
+
+# ===== 单词播客第16课（上线单独上传，音频/字幕/样片不入公开仓库）=====
+web/l16-pod/*.mp3
+web/l16-pod/ep*.json
+web/azure-*.mp3
+web/l16-sample-*.mp3
