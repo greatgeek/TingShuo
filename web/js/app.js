@@ -7383,6 +7383,16 @@ button{font-family:inherit}
 .gp-cn{font-size:12px;line-height:1.5;color:#6B5E52;max-height:3em;overflow:hidden;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .gp-cn.hl{background:rgba(184,64,44,.07);border-radius:6px;padding:2px 5px;margin-left:-5px}
+.gp-body.lyr{gap:2px}
+.gp-body.lyr .gp-cn{display:none}
+.gp-body.lyr .gp-jp{font-size:15px;line-height:1.4;max-height:1.4em;-webkit-line-clamp:1;font-weight:600;color:#2B2520;flex:none;padding-right:54px}
+.gp-body.lyr .gp-jp:empty{display:none}
+.gp-lyr{position:relative;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;-ms-overflow-style:none;padding:1px 0}
+.gp-lyr::-webkit-scrollbar{display:none}
+.gp-line{margin:0 0 3px;padding:2px 5px;border-radius:6px;font-size:12.5px;line-height:1.55;color:#7A6C5F;overflow-wrap:anywhere}
+.gp-line strong{margin-right:4px;font-size:11px;font-weight:700;color:#A09283}
+.gp-line.on{color:#2B2520;background:rgba(184,64,44,.08);font-weight:600}
+.gp-line.on strong{color:#B8402C}
 .gp-prog{height:3px;border-radius:99px;background:#E9DFD2;overflow:hidden;flex:none}
 .gp-prog i{display:block;height:100%;width:0;background:#B8402C;border-radius:99px}
 .gp-ctrl{display:flex;align-items:center;gap:6px;flex:none}
@@ -7419,10 +7429,11 @@ const PIP_HTML = `
     <button class="gp-ic" data-a="expand" title="返回原页面">↗</button>
     <button class="gp-ic" data-a="close" title="关闭浮窗">×</button>
   </div>
-  <div class="gp-body">
+  <div class="gp-body" id="gp-body">
     <span class="gp-type" id="gp-type"></span>
     <div class="gp-jp" id="gp-jp"></div>
     <div class="gp-cn" id="gp-cn"></div>
+    <div class="gp-lyr" id="gp-lyr" hidden></div>
   </div>
   <div class="gp-prog"><i id="gp-bar"></i></div>
   <div class="gp-ctrl">
@@ -7573,6 +7584,39 @@ function pipRender(force) {
     d.querySelectorAll('[data-a="rate"]').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.v - s.rate) < 0.001));
     PIP_WIN.document.title = '听说 · ' + s.title;
     PIP_SIG = sig;
+  }
+  const lyr = g('gp-lyr');
+  const lyrics = s.lyrics;
+  const hasLyrics = Boolean(Array.isArray(lyrics?.lines) && lyrics.lines.length);
+  const wasHidden = lyr.hidden;
+  g('gp-body').classList.toggle('lyr', hasLyrics);
+  lyr.hidden = !hasLyrics;
+  if (hasLyrics) {
+    const key = String(lyrics.key ?? s.title);
+    const rebuild = lyr.dataset.key !== key;
+    if (rebuild) {
+      lyr.innerHTML = lyrics.lines.map((line, i) =>
+        `<p class="gp-line" data-i="${i}"><strong>${esc(line.speaker)}</strong>${esc(line.text)}</p>`
+      ).join('');
+      lyr.dataset.key = key;
+      delete lyr.dataset.active;
+    }
+    const active = String(lyrics.active);
+    if (wasHidden || lyr.dataset.active !== active) {
+      lyr.querySelector('.gp-line.on')?.classList.remove('on');
+      const line = lyr.querySelector(`.gp-line[data-i="${active}"]`);
+      lyr.dataset.active = active;
+      if (line) {
+        line.classList.add('on');
+        const top = Math.max(0, Math.min(lyr.scrollHeight - lyr.clientHeight,
+          line.offsetTop - (lyr.clientHeight - line.offsetHeight) / 2));
+        const instant = rebuild || wasHidden || PIP_WIN.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (typeof lyr.scrollTo === 'function') lyr.scrollTo({ top, behavior: instant ? 'auto' : 'smooth' });
+        else lyr.scrollTop = top;
+      } else {
+        lyr.scrollTop = 0;
+      }
+    }
   }
   const play = g('gp-play');
   play.textContent = s.playing ? '⏸' : '▶';

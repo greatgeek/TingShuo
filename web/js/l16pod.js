@@ -489,7 +489,9 @@ var L16Pod = (() => {
     if (!ep || (!sheetVisible() && !detached)) return null;
     const position = playbackPosition();
     const duration = playbackDuration();
-    const segment = ep.meta?.segments[segmentAt(ep, position)];
+    const segments = ep.meta?.segments;
+    const active = Array.isArray(segments) ? segmentAt(ep, position) : -1;
+    const segment = segments?.[active];
     const word = segment?.kind === 'word' ? ep.meta.words[segment.word] : null;
     const kind = segment?.kind;
     const label = kind === 'quiz' ? '片尾小测验' : kind === 'intro' ? '开场' : kind === 'outro' ? '收尾' : '';
@@ -501,7 +503,18 @@ var L16Pod = (() => {
       pos: timeLabel(position) + ' / ' + timeLabel(duration),
       pct: duration ? clamp(position / duration * 100, 100) : 0,
       playing: !audio.paused && !audio.ended, rate: audio.playbackRate || rate, loop: 1,
-      canPrev: position > 0.5, canNext: duration ? position < duration - 0.5 : true
+      canPrev: position > 0.5, canNext: duration ? position < duration - 0.5 : true,
+      ...(Array.isArray(segments) ? {
+        lyrics: {
+          key: ep.number,
+          active,
+          lines: segments.map(segment => ({
+            speaker: speaker(segment.role),
+            text: segment.text,
+            kind: segment.kind
+          }))
+        }
+      } : {})
     };
   }
 
