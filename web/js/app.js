@@ -3821,6 +3821,7 @@ async function loadNbFavCount() {
 }
 
 async function nbSwitchTo(id) {
+  if (typeof L16Pod !== 'undefined') L16Pod.leave();
   nbPlayStop(); wsStopAudio(); closePodcast();
   NB_CUR = id; NB_WORDS = {}; NB_CURDIR = null; NB_DIRS = [];
   $('nb-words').replaceChildren();
@@ -3863,6 +3864,12 @@ function nbDirPath(id) {
   return parts.join('/');
 }
 function renderNbStrip() {
+  const l16 = nbGrammarLessonNo() === 16;
+  $('nb-l16-pod').hidden = !l16;
+  if (typeof L16Pod !== 'undefined') {
+    if (l16) L16Pod.syncEntry();
+    else L16Pod.leave();
+  }
   const shared = !!NB_SHARE;
   const nb = NB_LIST.find(x => x.id === NB_CUR);
   const dir = NB_DIRS.find(x => x.id === NB_CURDIR);
@@ -7513,6 +7520,7 @@ function pipState() {
   if (PIP_SRC === 'nb') return pipNbState();
   if (PIP_SRC === 'rec') return pipRecState();
   if (PIP_SRC === 'lpod') return pipLpodState();
+  if (PIP_SRC === 'l16pod') return window.L16Pod?.pipState();
   return null;
 }
 
@@ -7523,7 +7531,7 @@ function pipPauseSource(src) {
     syncRecPlayBtn();
   } else if (src === 'lpod' && LPOD && !LPOD.audio.paused) {
     LPOD.audio.pause();
-  }
+  } else if (src === 'l16pod') window.L16Pod?.pipPause();
 }
 
 function pipOnPageHide() {
@@ -7534,7 +7542,8 @@ function pipOnPageHide() {
   if (pause) pipPauseSource(src);
 }
 
-function pipClose(pause = false) {
+function pipClose(pause = false, source) {
+  if (source && PIP_SRC !== source) return;
   const w = PIP_WIN;
   if (!w) { PIP_SRC = ''; return; }
   PIP_CLOSING = pause ? 'pause' : 'keep';
@@ -7584,20 +7593,29 @@ function pipRender(force) {
 }
 
 async function pipOpen(src) {
-  if (!PIP_OK) { toast('当前浏览器不支持画中画，请用电脑 Chrome / Edge'); return; }
-  if (PIP_WIN) {
-    if (PIP_SRC !== src) { PIP_SRC = src; PIP_SIG = ''; pipRender(true); }
-    try { PIP_WIN.focus(); } catch (e) {}
-    return;
-  }
-  const srcState = src === 'nb' ? pipNbState() : src === 'rec' ? pipRecState() : src === 'lpod' ? pipLpodState() : null;
+  if (!PIP_OK) { toast('当前浏览器不支持画中画，请用电脑 Chrome / Edge'); return false; }
+  const srcState = src === 'l16pod' ? window.L16Pod?.pipState()
+    : src === 'nb' ? pipNbState() : src === 'rec' ? pipRecState() : src === 'lpod' ? pipLpodState() : null;
   if (!srcState) {
     toast(src === 'nb' ? '先开始全播再打开浮窗' : src === 'rec' ? '请先进入连听播放' : '先打开播客再开浮窗');
-    return;
+    return false;
   }
+  if (PIP_WIN && (PIP_WIN.closed || PIP_CLOSING)) pipOnPageHide();
+  if (PIP_WIN) {
+    if (PIP_SRC !== src) {
+      if (PIP_SRC === 'l16pod') pipPauseSource(PIP_SRC);
+      PIP_SRC = src; PIP_SIG = ''; pipRender(true);
+    }
+    try { PIP_WIN.focus(); } catch (e) {}
+    return true;
+  }
+  let win;
   try {
-    const win = await documentPictureInPicture.requestWindow({ width: 380, height: 238 });
-    PIP_SRC = src; PIP_CLOSING = null; PIP_SIG = '';
+    win = await documentPictureInPicture.requestWindow({ width: 380, height: 238 });
+    if (src === 'l16pod' && !window.L16Pod?.pipState()) {
+      win.close();
+      return false;
+    }
     win.document.head.innerHTML = '<meta charset="utf-8"><style>' + PIP_CSS + '</style>';
     win.document.body.innerHTML = PIP_HTML;
     win.document.getElementById('gp').addEventListener('click', e => {
@@ -7617,14 +7635,17 @@ async function pipOpen(src) {
         if (PIP_SRC === 'nb') { if (PL) nbPlayPause(); }
         else if (PIP_SRC === 'rec') recToggle();
         else if (PIP_SRC === 'lpod') lpodPlayToggle();
+        else if (PIP_SRC === 'l16pod') window.L16Pod?.pipToggle();
       } else if (a === 'prev') {
         if (PIP_SRC === 'nb') nbPlaySkip(-1);
         else if (PIP_SRC === 'rec') recPrev();
         else if (PIP_SRC === 'lpod') lpodNudge(-10);
+        else if (PIP_SRC === 'l16pod') window.L16Pod?.pipNudge(-10);
       } else if (a === 'next') {
         if (PIP_SRC === 'nb') nbPlaySkip(1);
         else if (PIP_SRC === 'rec') recNext();
         else if (PIP_SRC === 'lpod') lpodNudge(10);
+        else if (PIP_SRC === 'l16pod') window.L16Pod?.pipNudge(10);
       } else if (a === 'repeat') {
         if (PIP_SRC === 'nb' && PL) {
           const units = nbPlayUnits();
@@ -7637,12 +7658,17 @@ async function pipOpen(src) {
       }
       pipRender(true);
     });
-    win.addEventListener('pagehide', pipOnPageHide);
+    win.addEventListener('pagehide', () => { if (PIP_WIN === win) pipOnPageHide(); });
+    PIP_SRC = src; PIP_CLOSING = null; PIP_SIG = '';
     PIP_WIN = win;
     PIP_TIMER = setInterval(() => pipRender(false), 500);
     pipRender(true);
+    return true;
   } catch (e) {
-    toast('画中画打开失败：' + (e.message || e));
+    if (win && PIP_WIN === win) pipClose(false);
+    else if (win) { try { win.close(); } catch {} }
+    if (src !== 'l16pod') toast('画中画打开失败：' + (e.message || e));
+    return false;
   }
 }
 
@@ -7670,7 +7696,7 @@ function pipSetRate(v) {
     localStorage.setItem('ts_lpod_rate', String(v));
     lpodRateSync();
     lpodApplyRate(LPOD.audio);
-  }
+  } else if (PIP_SRC === 'l16pod') window.L16Pod?.pipSetRate(v);
   pipRender(true);
 }
 
@@ -7692,6 +7718,7 @@ function pipExpand() {
   const src = PIP_SRC;
   pipClose(false);
   try { window.focus(); } catch (e) {}
+  if (src === 'l16pod') { window.L16Pod?.reopenFromPip(); return; }
   setTimeout(() => {
     if (src === 'nb') {
       const el = document.querySelector('#nb-words .wordrow.playing') || document.querySelector('#nb-words .wordrow.sel');
@@ -11171,6 +11198,7 @@ if (!PIP_OK) { $('nb-now-pip').hidden = true; $('rec-pip').hidden = true; }
 // 面板打开时 ←/→ 归原声，空格按模式（clips 切原声 / play 暂停继续全播）；↑/↓ 始终归全播跳词句。
 document.addEventListener('keydown', e => {
   if (CUR_SCREEN !== 'notebook') return;
+  if (typeof L16Pod !== 'undefined' && L16Pod.isSheetOpen()) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (skipShortcut(e)) return;
   if (['picker-mask', 'nb-cfg-mask', 'nb-new-mask'].some(id => $(id) && getComputedStyle($(id)).display !== 'none')) return;
@@ -14116,6 +14144,7 @@ addEventListener('keydown', e => {
 
 // 页面只注册自身拥有的资源和恢复参数。共享浮层与短音频在统一的离开钩子中回收。
 screens.register('*', { leave() {
+  if (typeof L16Pod !== 'undefined') L16Pod.leave();
   stopPlay();
   clipStopAll();
   audioCoordinator.stop();

@@ -10,6 +10,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/l16pod.css">
 </head>
 <body>
 <div class="frame">
@@ -527,7 +528,13 @@
           <b id="nb-strip-name" hidden>生词本</b>
           <span id="nb-strip-badge"></span>
         </div>
-        <div class="nb-strip-row2" id="nb-strip-text"></div>
+        <div class="nb-strip-row2">
+          <div class="nb-strip-pick" id="nb-strip-text"></div>
+          <button class="nb-l16-entry" id="nb-l16-pod" type="button" aria-haspopup="dialog" aria-controls="l16p-sheet" hidden>
+            <svg class="l16p-headphones" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2M4 13h2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 1-2Zm16 0h-2a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-1-2Z"/></svg>
+            <span id="nb-l16-pod-label">单词播客</span>
+          </button>
+        </div>
       </div>
       <div class="nb-strip-btns">
         <button class="btn ghost" id="nb-share-back" type="button" hidden>← 资源</button>
@@ -1091,10 +1098,82 @@
     <div class="wsd-body" id="wsd-body"></div>
   </div>
 </div>
+<dialog id="l16p-sheet" class="l16p-sheet" aria-labelledby="l16p-title">
+  <header class="l16p-bar">
+    <button type="button" class="l16p-chip" id="l16p-back" hidden>‹ 节目单</button>
+    <h2 id="l16p-title" tabindex="-1">节目单</h2>
+    <div class="l16p-actions">
+      <button type="button" class="l16p-chip" id="l16p-pip" hidden>画中画</button>
+      <button type="button" class="l16p-icon" id="l16p-close" aria-label="关闭播客">×</button>
+    </div>
+  </header>
+  <div class="l16p-scroll" id="l16p-scroll">
+    <section id="l16p-schedule" aria-label="第16课节目单">
+      <div class="l16p-art">
+        <svg class="l16p-headphones" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2M4 13h2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 1-2Zm16 0h-2a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-1-2Z"/></svg>
+        <p class="l16p-art-title">第16课 · 单词播客</p>
+        <p class="l16p-muted" id="l16p-series-progress"></p>
+        <div class="l16p-series-bar" id="l16p-series-bar" aria-hidden="true"></div>
+      </div>
+      <div class="l16p-list-state" id="l16p-list-state" hidden>
+        <span id="l16p-list-message" role="status"></span>
+        <button type="button" class="l16p-chip" id="l16p-retry" hidden>重试</button>
+      </div>
+      <button type="button" class="l16p-resume" id="l16p-resume" hidden>
+        <span class="l16p-resume-play" aria-hidden="true">▶</span>
+        <span class="l16p-resume-text">
+          <strong id="l16p-resume-title"></strong>
+          <span class="l16p-muted" id="l16p-resume-meta"></span>
+          <span class="l16p-resume-track" aria-hidden="true"><span id="l16p-resume-fill"></span></span>
+        </span>
+      </button>
+      <ol class="l16p-episode-list" id="l16p-episode-list"></ol>
+    </section>
+    <section id="l16p-player-view" aria-labelledby="l16p-playing-title" hidden>
+      <div class="l16p-art">
+        <p class="l16p-muted" id="l16p-playing-episode"></p>
+        <h3 class="l16p-art-title" id="l16p-playing-title"></h3>
+        <p class="l16p-muted">思思 × 旭东</p>
+      </div>
+      <div class="l16p-player">
+        <audio id="l16p-audio" preload="metadata" hidden></audio>
+        <input class="l16p-seek" id="l16p-seek" type="range" min="0" value="0" step="0.1" aria-label="播放进度">
+        <div class="l16p-muted l16p-times"><span id="l16p-elapsed"></span><span id="l16p-duration"></span></div>
+        <div class="l16p-controls">
+          <button type="button" class="l16p-chip" id="l16p-rewind" aria-label="后退10秒">−10 秒</button>
+          <button type="button" class="l16p-chip l16p-primary" id="l16p-play-toggle">播放</button>
+          <button type="button" class="l16p-chip" id="l16p-forward" aria-label="前进10秒">+10 秒</button>
+        </div>
+        <div class="l16p-options">
+          <button type="button" class="l16p-chip" id="l16p-speed">1× 倍速</button>
+          <button type="button" class="l16p-chip" id="l16p-sleep" aria-pressed="false">睡前</button>
+          <button type="button" class="l16p-chip" id="l16p-continuous" aria-pressed="false">连续播放 · 关</button>
+        </div>
+        <p class="l16p-muted l16p-sleep-note" id="l16p-sleep-note" hidden>播完本集停止</p>
+      </div>
+      <section class="l16p-captions" aria-label="当前讲解">
+        <div class="l16p-muted l16p-caption-label"><span id="l16p-word-position"></span><span id="l16p-current-word" lang="ja"></span></div>
+        <div id="l16p-dialogue"></div>
+        <div id="l16p-quiz" hidden></div>
+      </section>
+      <details class="l16p-fold" id="l16p-words-fold">
+        <summary>本集词单</summary>
+        <ol id="l16p-words"></ol>
+      </details>
+      <details class="l16p-fold" id="l16p-transcript-fold">
+        <summary>完整对话稿</summary>
+        <ol id="l16p-transcript"></ol>
+      </details>
+    </section>
+  </div>
+  <div class="l16p-toast" id="l16p-toast" role="status"></div>
+</dialog>
+<div class="l16p-toast l16p-page-toast" id="l16p-page-toast" role="status"></div>
 <script src="js/ruby-splits.js"></script>
 <script src="js/core/api.js"></script>
 <script src="js/core/navigation.js"></script>
 <script src="js/core/audio.js"></script>
+<script src="js/l16pod.js"></script>
 <script src="js/app.js"></script>
 <script src="js/game.js"></script>
 </body>
