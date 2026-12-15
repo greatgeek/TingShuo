@@ -30,6 +30,7 @@ var L16Pod = (() => {
   let closeTimer = null;
   let toastTimer;
   let renderedCue = -2;
+  let instantScroll = false;
   let lastSave = 0;
   let playerSession = 0;
   let requestingPip = false;
@@ -336,6 +337,7 @@ var L16Pod = (() => {
     byId('transcript-fold').open = false;
     for (const id of ['dialogue', 'quiz', 'words', 'transcript']) byId(id).replaceChildren();
     byId('dialogue').scrollTop = 0;
+    instantScroll = true;
     byId('scroll').scrollTop = 0;
     renderedCue = -2;
     byId('title').focus({ preventScroll: true });
@@ -391,6 +393,7 @@ var L16Pod = (() => {
       ['intro', 'word', 'outro'].includes(segment.kind) ? cueMarkup(segment, ' data-index="' + index + '"') : ''
     ).join('');
     renderedCue = -2;
+    instantScroll = true;
     updatePlayback();
   }
 
@@ -435,7 +438,8 @@ var L16Pod = (() => {
         cue.classList.add('l16p-current');
         const top = cue.getBoundingClientRect().top - dialogue.getBoundingClientRect().top +
           dialogue.scrollTop - dialogue.clientHeight / 3;
-        dialogue.scrollTo({ top, behavior: returningFromQuiz || motion.matches ? 'auto' : 'smooth' });
+        dialogue.scrollTo({ top, behavior: instantScroll || returningFromQuiz || motion.matches ? 'auto' : 'smooth' });
+        instantScroll = false;
       }
     }
   }
