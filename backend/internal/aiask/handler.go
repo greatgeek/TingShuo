@@ -334,6 +334,7 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keys := aiKeys()
+	usedFallback := false
 	var resp *http.Response
 	for i, key := range keys {
 		hr, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(b))
@@ -349,6 +350,7 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if resp.StatusCode == http.StatusOK {
+			usedFallback = i > 0
 			break
 		}
 		status := resp.StatusCode
@@ -395,11 +397,13 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 		return emit("text", text)
 	})
 	if err != nil {
+		slog.Warn("AI 输出中断", "error", err, "status", resp.StatusCode, "fallback", usedFallback)
 		fmt.Fprintf(w, "event: error\ndata: %s\n\n", mustJSON(map[string]any{"message": "AI 输出中断，请重试"}))
 		fl.Flush()
 		return
 	}
 	if strings.TrimSpace(reply.String()) == "" {
+		slog.Warn("AI 返回空回复", "status", resp.StatusCode, "fallback", usedFallback)
 		fmt.Fprintf(w, "event: error\ndata: %s\n\n", mustJSON(map[string]any{"message": "AI 返回空回复"}))
 		fl.Flush()
 		return

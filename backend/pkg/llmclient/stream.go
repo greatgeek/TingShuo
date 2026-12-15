@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// ReadStream 读取兼容 chat/completions 的单行 data 帧。只有显式结束且未截断才成功。
+// ReadStream 读取兼容 chat/completions 的单行 data 帧。finish_reason=stop 或 [DONE] 都视为正常结束。
 func ReadStream(r io.Reader, consume func(text, reasoning string) error) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
@@ -47,6 +47,9 @@ func ReadStream(r io.Reader, consume func(text, reasoning string) error) error {
 		}
 		if err := consume(c.Delta.Content, c.Delta.Reasoning); err != nil {
 			return err
+		}
+		if c.Finish == "stop" {
+			return nil
 		}
 	}
 	if err := sc.Err(); err != nil {
