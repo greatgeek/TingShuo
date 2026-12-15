@@ -410,10 +410,6 @@ function gameUpdateCombo() {
   const r = GAME.round;
   if (!r) return;
   $('game-combo').textContent = 'x' + r.combo;
-  const el = $('game-combo');
-  el.classList.remove('pop');
-  void el.offsetWidth;
-  el.classList.add('pop');
 }
 
 function gameFeedback(text, ok) {
@@ -677,8 +673,6 @@ function gameSpellKey(btn) {
     r.combo = 0;
     gameUpdateCombo();
     gameTone(150, 0.12);
-    btn.classList.remove('shake');
-    void btn.offsetWidth;
     btn.classList.add('shake');
     gameVibrate(15);
   }
@@ -1382,6 +1376,7 @@ $('game-confirm-ok').onclick = gameConfirmOK;
 $('game-confirm-cancel').onclick = gameConfirmCancel;
 $('game-confirm').onclick = e => { if (e.target === $('game-confirm')) gameConfirmCancel(); };
 document.addEventListener('keydown', e => {
+  if (skipShortcut(e)) return;
   if (e.key === 'Escape' && $('game-confirm') && !$('game-confirm').hidden) {
     e.preventDefault();
     gameConfirmCancel();
