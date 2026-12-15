@@ -399,7 +399,11 @@ var L16Pod = (() => {
 
   function segmentAt(ep, seconds) {
     const time = seconds * 1000;
-    return ep.meta?.segments.findIndex(segment => segment.start_ms <= time && time < segment.end_ms) ?? -1;
+    const segments = ep.meta?.segments;
+    if (!Array.isArray(segments)) return -1;
+    let index = -1;
+    for (let i = 0; i < segments.length && segments[i].start_ms <= time; i++) index = i;
+    return index;
   }
 
   function updatePlayback() {
@@ -462,8 +466,18 @@ var L16Pod = (() => {
   function jumpTo(seconds) {
     if (current === null || !Number.isFinite(seconds)) return;
     pendingSeek = null;
-    try { audio.currentTime = clamp(seconds, playbackDuration()); } catch { return; }
-    updatePlayback();
+    instantScroll = true;
+    try {
+      audio.currentTime = clamp(seconds, playbackDuration());
+    } catch {
+      instantScroll = false;
+      return;
+    }
+    try {
+      updatePlayback();
+    } finally {
+      instantScroll = false;
+    }
   }
 
   function pipToggle() {
