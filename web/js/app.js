@@ -7387,6 +7387,12 @@ button{font-family:inherit}
 .gp-body.lyr .gp-cn{display:none}
 .gp-body.lyr .gp-jp{font-size:15px;line-height:1.4;max-height:1.4em;-webkit-line-clamp:1;font-weight:600;color:#2B2520;flex:none;padding-right:54px}
 .gp-body.lyr .gp-jp:empty{display:none}
+.gp-body.lyr .gp-jp:has(>.gp-reading){display:grid;grid-template-columns:fit-content(60%) 1fr;
+  grid-template-rows:14px 21px;column-gap:10px;max-height:none;padding-right:68px}
+.gp-jp .gp-reading,.gp-jp .gp-surface,.gp-jp .gp-meaning{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.gp-jp .gp-reading{font-size:11px;line-height:14px;font-weight:400;color:#6B5E52}
+.gp-jp .gp-surface{grid-row:2}
+.gp-jp .gp-meaning{grid-row:2;font:500 13px/21px "PingFang SC","Microsoft YaHei",sans-serif;color:#6B5E52}
 .gp-lyr{position:relative;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;-ms-overflow-style:none;padding:1px 0}
 .gp-lyr::-webkit-scrollbar{display:none}
 .gp-line{margin:0 0 3px;padding:2px 5px;border-radius:6px;font-size:12.5px;line-height:1.55;color:#7A6C5F;overflow-wrap:anywhere}
@@ -7404,6 +7410,16 @@ button{font-family:inherit}
 .gp-btn:disabled{opacity:.35;cursor:default}
 .gp-rate{flex:none;min-width:47px;height:30px;padding:0 7px;border:1px solid #E4D9CB;border-radius:9px;
   background:#FFFDF8;color:#5E5147;font-size:11px;font-variant-numeric:tabular-nums;cursor:pointer}
+#gp-actions:not(.gp-audio){display:contents}
+.gp-audio{flex:1;display:grid;grid-template-columns:repeat(4,1fr);border-radius:99px;background:#F1EDE7}
+.gp-audio button{display:grid;place-items:center;height:36px;padding:0;border:0;border-radius:99px;
+  background:transparent;color:#292827;cursor:pointer}
+.gp-audio button:hover:enabled{background:rgba(43,37,32,.06)}
+.gp-audio button:disabled{opacity:.35;cursor:default}
+.gp-audio #gp-rate-btn{color:#736F6A;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.gp-audio svg{width:24px;height:24px;fill:currentColor}
+.gp-audio text{font:700 10px Arial,sans-serif;text-anchor:middle}
+.gp-audio #gp-play.playing .play,.gp-audio #gp-play:not(.playing) .pause{display:none}
 .gp-set{position:absolute;left:10px;right:10px;bottom:48px;z-index:3;display:none;padding:9px 10px;
   background:#FFFDF8;border:1px solid #E4D9CB;border-radius:12px;box-shadow:0 10px 28px -12px rgba(36,31,25,.35)}
 .gp-set.on{display:block}
@@ -7421,6 +7437,39 @@ button{font-family:inherit}
 .gp-set-note{margin-top:7px;padding-top:6px;border-top:1px dashed #EADFD2;font-size:10px;color:#A09283}
 `;
 
+const PIP_ITEM_ACTIONS = `
+    <button class="gp-btn" data-a="prev" title="上一项">⏮</button>
+    <button class="gp-btn main" data-a="play" id="gp-play" title="播放">▶</button>
+    <button class="gp-btn" data-a="next" title="下一项">⏭</button>
+    <button class="gp-btn" data-a="repeat" title="重播当前">↻</button>
+    <button class="gp-rate" data-a="gear" id="gp-rate-btn" title="播放设置">1×</button>`;
+
+function pipSkipButton(action, seconds) {
+  const back = seconds < 0;
+  const label = (back ? '后退 ' : '前进 ') + Math.abs(seconds) + ' 秒';
+  return `<button data-a="${action}" title="${label}" aria-label="${label}">
+    <svg viewBox="0 0 28 28" aria-hidden="true">
+      <g transform="${back ? 'translate(28 0) scale(-1 1)' : ''}">
+        <path d="M19.7 7A10 10 0 1 1 14 5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>
+        <path d="M13 1.2L18 5l-5 3.8z"/>
+      </g>
+      <text x="14" y="19">${Math.abs(seconds)}</text>
+    </svg>
+  </button>`;
+}
+
+const PIP_SKIP = { prev: -15, next: 30 };
+const PIP_AUDIO_ACTIONS = `
+  <button data-a="gear" id="gp-rate-btn" title="播放设置"></button>
+  ${pipSkipButton('prev', PIP_SKIP.prev)}
+  <button data-a="play" id="gp-play">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path class="play" d="M5 3.5Q5 1.2 7 2.3L22 10.8Q24 12 22 13.2L7 21.7Q5 22.8 5 20.5Z"/>
+      <g class="pause"><rect x="5" y="3" width="5" height="18" rx="1"/><rect x="14" y="3" width="5" height="18" rx="1"/></g>
+    </svg>
+  </button>
+  ${pipSkipButton('next', PIP_SKIP.next)}`;
+
 const PIP_HTML = `
 <div class="gp" id="gp">
   <div class="gp-head">
@@ -7437,12 +7486,8 @@ const PIP_HTML = `
   </div>
   <div class="gp-prog"><i id="gp-bar"></i></div>
   <div class="gp-ctrl">
-    <button class="gp-btn" data-a="prev" title="上一项">⏮</button>
-    <button class="gp-btn main" data-a="play" id="gp-play" title="播放">▶</button>
-    <button class="gp-btn" data-a="next" title="下一项">⏭</button>
-    <button class="gp-btn" data-a="repeat" title="重播当前">↻</button>
-    <button class="gp-rate" data-a="gear" id="gp-rate-btn" title="播放设置">1×</button>
-    <button class="gp-ic" data-a="gear" title="播放设置">⚙</button>
+    <div id="gp-actions"></div>
+    <button class="gp-ic" data-a="gear" title="播放设置" aria-label="播放设置">⚙</button>
   </div>
   <div class="gp-set" id="gp-set">
     <div class="gp-set-title">播放设置</div>
@@ -7572,6 +7617,13 @@ function pipRender(force) {
   const g = id => d.getElementById(id);
   const sig = [s.src, s.mode, s.title, s.pos, s.jp, s.cn, s.type, s.rate, s.loop].join('|');
   if (force || sig !== PIP_SIG) {
+    const actions = g('gp-actions');
+    const isAudio = s.mode === 'audio';
+    if (!actions.firstElementChild || actions.classList.contains('gp-audio') !== isAudio) {
+      actions.classList.toggle('gp-audio', isAudio);
+      actions.innerHTML = isAudio ? PIP_AUDIO_ACTIONS : PIP_ITEM_ACTIONS;
+      g('gp-loop').closest('.gp-set-row').style.display = isAudio ? 'none' : '';
+    }
     g('gp-src').textContent = s.title;
     g('gp-pos').textContent = s.pos;
     g('gp-type').textContent = s.type;
@@ -7579,7 +7631,9 @@ function pipRender(force) {
     g('gp-jp').innerHTML = s.jp;
     g('gp-cn').innerHTML = s.cn || '';
     g('gp-cn').classList.toggle('hl', s.type === '中文释义');
-    g('gp-rate-btn').textContent = pipFmtRate(s.rate);
+    const rate = g('gp-rate-btn');
+    rate.textContent = pipFmtRate(s.rate);
+    if (isAudio) rate.setAttribute('aria-label', '播放设置，当前倍速 ' + rate.textContent);
     g('gp-loop').textContent = s.loop;
     d.querySelectorAll('[data-a="rate"]').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.v - s.rate) < 0.001));
     PIP_WIN.document.title = '听说 · ' + s.title;
@@ -7619,19 +7673,12 @@ function pipRender(force) {
     }
   }
   const play = g('gp-play');
-  play.textContent = s.playing ? '⏸' : '▶';
+  if (s.mode === 'audio') play.classList.toggle('playing', s.playing);
+  else play.textContent = s.playing ? '⏸' : '▶';
   play.title = s.playing ? '暂停' : '播放';
+  play.setAttribute('aria-label', play.title);
   g('gp-bar').style.width = Math.max(0, Math.min(100, s.pct)) + '%';
   const prev = d.querySelector('[data-a="prev"]'), next = d.querySelector('[data-a="next"]');
-  const repeat = d.querySelector('[data-a="repeat"]');
-  const loopRow = g('gp-loop').closest('.gp-set-row');
-  const isAudio = s.mode === 'audio';
-  prev.textContent = isAudio ? '−10' : '⏮';
-  prev.title = isAudio ? '后退 10 秒' : '上一项';
-  next.textContent = isAudio ? '+10' : '⏭';
-  next.title = isAudio ? '前进 10 秒' : '下一项';
-  repeat.style.display = isAudio ? 'none' : '';
-  loopRow.style.display = isAudio ? 'none' : '';
   prev.disabled = !s.canPrev;
   next.disabled = !s.canNext;
 }
@@ -7683,13 +7730,13 @@ async function pipOpen(src) {
       } else if (a === 'prev') {
         if (PIP_SRC === 'nb') nbPlaySkip(-1);
         else if (PIP_SRC === 'rec') recPrev();
-        else if (PIP_SRC === 'lpod') lpodNudge(-10);
-        else if (PIP_SRC === 'l16pod') window.L16Pod?.pipNudge(-10);
+        else if (PIP_SRC === 'lpod') lpodNudge(PIP_SKIP.prev);
+        else if (PIP_SRC === 'l16pod') window.L16Pod?.pipNudge(PIP_SKIP.prev);
       } else if (a === 'next') {
         if (PIP_SRC === 'nb') nbPlaySkip(1);
         else if (PIP_SRC === 'rec') recNext();
-        else if (PIP_SRC === 'lpod') lpodNudge(10);
-        else if (PIP_SRC === 'l16pod') window.L16Pod?.pipNudge(10);
+        else if (PIP_SRC === 'lpod') lpodNudge(PIP_SKIP.next);
+        else if (PIP_SRC === 'l16pod') window.L16Pod?.pipNudge(PIP_SKIP.next);
       } else if (a === 'repeat') {
         if (PIP_SRC === 'nb' && PL) {
           const units = nbPlayUnits();
@@ -7701,6 +7748,9 @@ async function pipOpen(src) {
         }
       }
       pipRender(true);
+    });
+    win.addEventListener('resize', () => {
+      win.document.querySelector('.gp-body.lyr:has(.gp-reading) .gp-line.on')?.scrollIntoView({ block: 'center' });
     });
     win.addEventListener('pagehide', () => { if (PIP_WIN === win) pipOnPageHide(); });
     PIP_SRC = src; PIP_CLOSING = null; PIP_SIG = '';

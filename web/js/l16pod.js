@@ -414,6 +414,7 @@ var L16Pod = (() => {
     const elapsed = timeLabel(position);
     seek.max = duration;
     seek.value = position;
+    seek.style.setProperty('--fill', duration > 0 ? clamp(position / duration * 100, 100) + '%' : '0%');
     seek.setAttribute('aria-valuetext', elapsed + ' / ' + timeLabel(duration));
     byId('elapsed').textContent = elapsed;
     byId('duration').textContent = timeLabel(duration);
@@ -515,7 +516,12 @@ var L16Pod = (() => {
     const label = kind === 'quiz' ? '片尾小测验' : kind === 'intro' ? '开场' : kind === 'outro' ? '收尾' : '';
     return {
       src: 'l16pod', mode: 'audio', title: '第16课 · ' + ep.number + ' ' + ep.title,
-      jp: escapeHtml(word?.surface ?? (label || ep.title)), cn: escapeHtml(segment?.text),
+      jp: word ? '<span class="gp-reading" lang="ja">' +
+        (word.reading !== word.surface ? escapeHtml(word.reading) : '') +
+        '</span><span class="gp-surface" lang="ja">' + escapeHtml(word.surface) +
+        '</span><span class="gp-meaning">' + escapeHtml(word.meaning) + '</span>'
+        : escapeHtml(label || ep.title),
+      cn: escapeHtml(segment?.text),
       type: word ? '单词 ' + (segment.word + 1) + '/' + ep.meta.words.length
         : kind === 'quiz' ? '小测验' : label || episodeLabel(ep),
       pos: timeLabel(position) + ' / ' + timeLabel(duration),
@@ -669,6 +675,7 @@ var L16Pod = (() => {
     if (current === null || !audio.ended) return;
     rememberPosition(true);
     updateSeries();
+    updatePlayback();
     updateControls();
     if (continuous && !sleeping && available(episodes[current + 1])) openPlayer(current + 1, true);
   });

@@ -109,7 +109,32 @@
 .l16p-sheet .l16p-status-done { color: var(--jade); background: var(--l16p-green-wash); }
 .l16p-sheet .l16p-status-active { color: var(--accent-deep); background: var(--l16p-red-wash); }
 .l16p-sheet .l16p-player { padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-.l16p-sheet .l16p-seek { display: block; width: 100%; height: 30px; accent-color: var(--accent); cursor: pointer; }
+.l16p-sheet .l16p-seek {
+  --fill: 0%;
+  -webkit-appearance: none; appearance: none;
+  display: block; width: 100%; height: 30px; margin: 0; padding: 0; border: 0;
+  background: transparent; cursor: pointer;
+}
+.l16p-sheet .l16p-seek::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 99px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--line-strong) var(--fill));
+}
+.l16p-sheet .l16p-seek::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(36, 31, 25, .28);
+}
+.l16p-sheet .l16p-seek::-moz-range-track {
+  height: 4px; border-radius: 99px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--line-strong) var(--fill));
+}
+.l16p-sheet .l16p-seek::-moz-range-progress { background: transparent; }
+.l16p-sheet .l16p-seek::-moz-range-thumb {
+  box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(36, 31, 25, .28);
+}
 .l16p-sheet :is(.l16p-times, .l16p-caption-label, .l16p-controls, .l16p-options) {
   display: flex; justify-content: space-between; align-items: center; gap: 8px;
 }
