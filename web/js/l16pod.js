@@ -450,13 +450,16 @@ var L16Pod = (() => {
   }
 
   function updateControls() {
-    byId('play-toggle').textContent = audio.paused || audio.ended ? '播放' : '暂停';
-    byId('speed').textContent = (sleeping ? 0.9 : rate) + '× 倍速';
+    const playing = !audio.paused && !audio.ended;
+    const toggle = byId('play-toggle');
+    toggle.classList.toggle('l16p-playing', playing);
+    toggle.querySelector('span').textContent = playing ? '暂停' : '播放';
+    byId('speed').querySelector('span').textContent = (sleeping ? 0.9 : rate) + '× 倍速';
     byId('speed').disabled = sleeping;
-    byId('sleep').textContent = sleeping ? '取消睡前' : '睡前';
+    byId('sleep').querySelector('span').textContent = sleeping ? '取消睡前' : '睡前';
     byId('sleep').setAttribute('aria-pressed', sleeping);
     byId('sleep-note').hidden = !sleeping;
-    byId('continuous').textContent = '连续播放 · ' + (continuous ? '开' : '关');
+    byId('continuous').querySelector('span').textContent = '连续播放 · ' + (continuous ? '开' : '关');
     byId('continuous').setAttribute('aria-pressed', continuous);
   }
 

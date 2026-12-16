@@ -49,9 +49,6 @@
 .l16p-sheet .l16p-icon { min-width: 34px; min-height: 36px; border-radius: 999px; color: var(--ink2); font-size: 21px; }
 .l16p-sheet :is(.l16p-chip, .l16p-icon, .l16p-word-row):hover { background: var(--surface-2); }
 .l16p-sheet .l16p-chip[aria-pressed="true"] { background: var(--l16p-red-wash); color: var(--accent-deep); border-color: #EAD0C4; }
-.l16p-sheet .l16p-chip.l16p-primary {
-  min-width: 76px; min-height: 42px; background: var(--accent); border-color: var(--accent); color: #FFFDF8; font-weight: 700;
-}
 .l16p-sheet .l16p-chip:disabled { cursor: default; opacity: .6; }
 .l16p-sheet .l16p-muted { color: var(--ink2); font-size: 12px; }
 .l16p-sheet .l16p-headphones { width: 15px; height: 15px; color: var(--accent); }
@@ -139,8 +136,49 @@
   display: flex; justify-content: space-between; align-items: center; gap: 8px;
 }
 .l16p-sheet .l16p-times { font-variant-numeric: tabular-nums; }
-.l16p-sheet .l16p-controls { justify-content: center; margin: 8px 0 12px; }
-.l16p-sheet .l16p-options { justify-content: center; flex-wrap: wrap; }
+.l16p-sheet .l16p-controls { justify-content: center; gap: clamp(16px, 6vw, 28px); margin: 5px 0 12px; }
+.l16p-sheet :is(.l16p-controls, .l16p-options) button {
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+  border-radius: 999px; font-variant-numeric: tabular-nums;
+}
+.l16p-sheet .l16p-skip {
+  position: relative; width: 48px; height: 48px; padding: 3px 0 0; font: 700 11px/1 var(--sans);
+}
+.l16p-skip svg, .l16p-options svg {
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.l16p-skip svg { position: absolute; inset: 8px; width: 32px; height: 32px; }
+.l16p-sheet .l16p-primary {
+  min-width: 104px; min-height: 48px; gap: 7px; padding: 6px 20px;
+  color: var(--surface); background: var(--accent); font-weight: 700;
+  box-shadow: inset 0 1px 0 #ffffff38, 0 3px 8px #98311f30;
+}
+.l16p-primary svg { width: 19px; height: 19px; }
+.l16p-primary:not(.l16p-playing) .l16p-pause, .l16p-playing .l16p-play { display: none; }
+
+.l16p-sheet .l16p-options {
+  display: grid; grid-template-columns: 1fr .9fr 1.2fr; gap: 2px; max-width: 338px;
+  margin-inline: auto; padding: 3px; border-radius: 12px; background: var(--surface-2);
+}
+.l16p-sheet .l16p-options button {
+  position: relative; gap: 5px; min-height: 38px; padding: 4px 2px;
+  border-radius: 9px; color: var(--ink2); font-size: 12px; font-weight: 500;
+}
+.l16p-options svg { width: 16px; height: 16px; flex: none; }
+.l16p-options button:not([aria-pressed="true"]) + button[aria-pressed="false"]::before {
+  content: ''; position: absolute; left: -1px; width: 1px; height: 14px; background: var(--line-strong);
+}
+.l16p-sheet .l16p-options [aria-pressed="true"] {
+  color: var(--jade); background: var(--l16p-green-wash); box-shadow: inset 0 0 0 1px #2e6b572b;
+}
+.l16p-sheet .l16p-options button:focus-visible { outline-offset: 0; }
+.l16p-sheet .l16p-options button:disabled { opacity: .55; cursor: default; }
+@media (hover: hover) {
+  .l16p-sheet .l16p-skip:hover { color: var(--accent); background: var(--l16p-red-wash); }
+  .l16p-sheet .l16p-primary:hover { background: var(--accent-deep); }
+  .l16p-sheet .l16p-options button:enabled:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+}
+.l16p-sheet :is(.l16p-controls, .l16p-options) button:enabled:active { filter: brightness(.9); transform: scale(.97); }
 .l16p-sheet .l16p-sleep-note { text-align: center; color: var(--jade); margin-top: 6px; }
 .l16p-sheet .l16p-captions {
   margin: 10px 0; padding: 14px; min-height: 135px;
