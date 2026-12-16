@@ -16,7 +16,7 @@ var L16Pod = (() => {
   })[char]);
   const clamp = (value, max) => Math.min(max, Math.max(0, value));
   const episodeLabel = ep => '第' + ep.number + '集';
-  const speaker = role => role === 'a' ? '思思' : '旭东';
+  const speaker = role => role === 'a' ? '灵心' : '南川';
 
   const progress = readProgress();
   let episodes = null;

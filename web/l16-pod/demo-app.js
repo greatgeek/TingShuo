@@ -212,7 +212,7 @@
     byId('pip').addEventListener('click', () => toast('画中画将在正式版接入'));
 
     function speaker(role) {
-      return role === 'a' ? '思思' : '旭东';
+      return role === 'a' ? '灵心' : '南川';
     }
 
     function playAudio() {
