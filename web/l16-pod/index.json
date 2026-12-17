@@ -3,7 +3,7 @@
     {
       "number": "01",
       "title": "第16课·会话用词（上）",
-      "duration_ms": 843792,
+      "duration_ms": 843696,
       "hosts": {
         "a": "米米",
         "b": "咸鱼"
@@ -62,7 +62,7 @@
     {
       "number": "02",
       "title": "第16课·会话用词（下）",
-      "duration_ms": 796656,
+      "duration_ms": 880488,
       "word_count": 9,
       "src": "ep02.mp3",
       "meta": "ep02.json",
@@ -112,12 +112,16 @@
           "reading": "そうだん",
           "meaning": "商量"
         }
-      ]
+      ],
+      "hosts": {
+        "a": "米米",
+        "b": "咸鱼"
+      }
     },
     {
       "number": "03",
       "title": "第16课·语法用词（上）",
-      "duration_ms": 846216,
+      "duration_ms": 975048,
       "word_count": 13,
       "src": "ep03.mp3",
       "meta": "ep03.json",
@@ -187,12 +191,16 @@
           "reading": "だいじ",
           "meaning": "重要"
         }
-      ]
+      ],
+      "hosts": {
+        "a": "米米",
+        "b": "咸鱼"
+      }
     },
     {
       "number": "04",
       "title": "第16课·语法用词（下）",
-      "duration_ms": 877704,
+      "duration_ms": 981264,
       "word_count": 13,
       "src": "ep04.mp3",
       "meta": "ep04.json",
@@ -262,12 +270,16 @@
           "reading": "スパイダーマン",
           "meaning": "蜘蛛侠"
         }
-      ]
+      ],
+      "hosts": {
+        "a": "米米",
+        "b": "咸鱼"
+      }
     },
     {
       "number": "05",
       "title": "第16课·习题用词（上）",
-      "duration_ms": 851904,
+      "duration_ms": 990384,
       "word_count": 12,
       "src": "ep05.mp3",
       "meta": "ep05.json",
@@ -332,12 +344,16 @@
           "reading": "たいいくかん",
           "meaning": "体育馆"
         }
-      ]
+      ],
+      "hosts": {
+        "a": "米米",
+        "b": "咸鱼"
+      }
     },
     {
       "number": "06",
       "title": "第16课·习题用词（下）＋拓展",
-      "duration_ms": 850968,
+      "duration_ms": 988536,
       "word_count": 12,
       "src": "ep06.mp3",
       "meta": "ep06.json",
@@ -402,7 +418,11 @@
           "reading": "〜よね",
           "meaning": "…吧"
         }
-      ]
+      ],
+      "hosts": {
+        "a": "米米",
+        "b": "咸鱼"
+      }
     }
   ]
 }
