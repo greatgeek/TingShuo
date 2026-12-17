@@ -3,7 +3,11 @@
     {
       "number": "01",
       "title": "第16课·会话用词（上）",
-      "duration_ms": 827712,
+      "duration_ms": 843792,
+      "hosts": {
+        "a": "米米",
+        "b": "咸鱼"
+      },
       "word_count": 9,
       "src": "ep01.mp3",
       "meta": "ep01.json",

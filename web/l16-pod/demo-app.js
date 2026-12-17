@@ -47,6 +47,7 @@
             wordCount: entry.word_count,
             src: new URL(entry.src, baseUrl).href,
             metaUrl: new URL(entry.meta, baseUrl).href,
+            hosts: entry.hosts,
             words: entry.words
           });
         }
@@ -212,7 +213,7 @@
     byId('pip').addEventListener('click', () => toast('画中画将在正式版接入'));
 
     function speaker(role) {
-      return role === 'a' ? '灵心' : '南川';
+      return episodes[current]?.hosts?.[role] || (role === 'a' ? '灵心' : '南川');
     }
 
     function playAudio() {
@@ -247,11 +248,11 @@
         '</span><span>' + escapeText(word.meaning) + '</span></button></li>'
       ).join('');
       byId('transcript').innerHTML = episode.meta.segments.map(segment =>
-        '<li><strong>' + speaker(segment.role) + '</strong><span>' + escapeText(segment.text) + '</span></li>'
+        '<li><strong>' + escapeText(speaker(segment.role)) + '</strong><span>' + escapeText(segment.text) + '</span></li>'
       ).join('');
       byId('dialogue').innerHTML = episode.meta.segments.map((segment, index) =>
         ['intro', 'word', 'outro'].includes(segment.kind)
-          ? '<p class="cue" data-index="' + index + '"><strong>' + speaker(segment.role) +
+          ? '<p class="cue" data-index="' + index + '"><strong>' + escapeText(speaker(segment.role)) +
             '</strong><span>' + escapeText(segment.text) + '</span></p>' : ''
       ).join('');
       renderedCue = -2;
@@ -275,6 +276,8 @@
       byId('sheet-title').textContent = '播放';
       byId('playing-episode').textContent = '第' + episode.number + '集 · ' + episode.wordCount + '词';
       byId('playing-title').textContent = episode.title;
+      const hosts = byId('playing-hosts');
+      if (hosts) hosts.textContent = speaker('a') + ' × ' + speaker('b');
       byId('words-fold').open = false;
       byId('transcript-fold').open = false;
       byId('dialogue').replaceChildren();
@@ -334,7 +337,7 @@
       if (inQuiz) {
         const shown = segments.slice(Math.max(0, lineIndex - 1), lineIndex + 1);
         byId('quiz').innerHTML = shown.map((line, index) =>
-          '<p class="cue' + (index === shown.length - 1 ? ' current' : '') + '"><strong>' + speaker(line.role) +
+          '<p class="cue' + (index === shown.length - 1 ? ' current' : '') + '"><strong>' + escapeText(speaker(line.role)) +
           '</strong><span>' + escapeText(line.text) + '</span></p>'
         ).join('');
       } else {

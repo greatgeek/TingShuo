@@ -117,6 +117,7 @@ function composingKey(e) {
   return e.isComposing || e.keyCode === 229 || composingInputs.has(e.target);
 }
 function skipShortcut(e) {
+  if ((e.key === ' ' || e.code === 'Space') && window.L16Pod?.isSheetOpen()) return true;
   const t = e.target;
   return e.defaultPrevented || composingKey(e) || t.isContentEditable ||
     /^(INPUT|TEXTAREA|SELECT|OPTION|SUMMARY)$/.test(t.tagName);
@@ -7411,9 +7412,17 @@ button{font-family:inherit}
 .gp-rate{flex:none;min-width:47px;height:30px;padding:0 7px;border:1px solid #E4D9CB;border-radius:9px;
   background:#FFFDF8;color:#5E5147;font-size:11px;font-variant-numeric:tabular-nums;cursor:pointer}
 #gp-actions:not(.gp-audio){display:contents}
+#gp-actions:not(.gp-audio) + .gp-ic{display:grid;place-items:center;flex:none;width:40px;height:30px;
+  border:1px solid #E4D9CB;border-radius:9px;background:#FFFDF8;color:#5E5147}
+#gp-actions:not(.gp-audio) + .gp-ic:hover{background:#F5EDE2}
+#gp-actions:not(.gp-audio) + .gp-ic svg{width:20px;height:20px}
 .gp-audio{flex:1;display:grid;grid-template-columns:repeat(4,1fr);border-radius:99px;background:#F1EDE7}
 .gp-audio button{display:grid;place-items:center;height:36px;padding:0;border:0;border-radius:99px;
   background:transparent;color:#292827;cursor:pointer}
+.gp-audio + .gp-ic{display:grid;place-items:center;flex:none;width:36px;height:36px;
+  border-radius:50%;background:#F1EDE7;color:#292827}
+.gp-audio + .gp-ic:hover{background:#E6DFD6}
+.gp-audio + .gp-ic svg{display:block;width:22px;height:22px}
 .gp-audio button:hover:enabled{background:rgba(43,37,32,.06)}
 .gp-audio button:disabled{opacity:.35;cursor:default}
 .gp-audio #gp-rate-btn{color:#736F6A;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -7487,7 +7496,12 @@ const PIP_HTML = `
   <div class="gp-prog"><i id="gp-bar"></i></div>
   <div class="gp-ctrl">
     <div id="gp-actions"></div>
-    <button class="gp-ic" data-a="gear" title="播放设置" aria-label="播放设置">⚙</button>
+    <button class="gp-ic" data-a="gear" title="播放设置" aria-label="播放设置">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 2h4l.6 2.6 2 .9 2.3-1.3 2.8 4.8-2.1 1.6v2.8l2.1 1.6-2.8 4.8-2.3-1.3-2 .9L14 22h-4l-.6-2.6-2-.9-2.3 1.3L2.3 15l2.1-1.6v-2.8L2.3 9l2.8-4.8 2.3 1.3 2-.9Z"/>
+        <circle cx="12" cy="12" r="3.2"/>
+      </svg>
+    </button>
   </div>
   <div class="gp-set" id="gp-set">
     <div class="gp-set-title">播放设置</div>

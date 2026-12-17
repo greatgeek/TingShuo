@@ -16,7 +16,7 @@ var L16Pod = (() => {
   })[char]);
   const clamp = (value, max) => Math.min(max, Math.max(0, value));
   const episodeLabel = ep => '第' + ep.number + '集';
-  const speaker = role => role === 'a' ? '灵心' : '南川';
+  const speaker = role => liveEpisode()?.hosts?.[role] || (role === 'a' ? '灵心' : '南川');
 
   const progress = readProgress();
   let episodes = null;
@@ -127,6 +127,7 @@ var L16Pod = (() => {
           updatedAt: saved?.updatedAt ?? 0,
           src: row.src ? new URL(row.src, indexUrl).href : '',
           metaUrl: row.meta ? new URL(row.meta, indexUrl).href : '',
+          hosts: row.hosts,
           words: row.words, meta: null, metaPromise: null
         };
       });
@@ -333,6 +334,8 @@ var L16Pod = (() => {
     byId('title').textContent = '播放';
     byId('playing-episode').textContent = episodeLabel(ep) + ' · ' + ep.wordCount + '词';
     byId('playing-title').textContent = ep.title;
+    const hosts = byId('playing-hosts');
+    if (hosts) hosts.textContent = speaker('a') + ' × ' + speaker('b');
     byId('words-fold').open = false;
     byId('transcript-fold').open = false;
     for (const id of ['dialogue', 'quiz', 'words', 'transcript']) byId(id).replaceChildren();
@@ -363,7 +366,7 @@ var L16Pod = (() => {
 
   function cueMarkup(segment, attributes = '', active = false) {
     return '<p class="l16p-cue' + (active ? ' l16p-current' : '') + '"' + attributes +
-      '><strong>' + speaker(segment.role) + '</strong><span>' + escapeHtml(segment.text) + '</span></p>';
+      '><strong>' + escapeHtml(speaker(segment.role)) + '</strong><span>' + escapeHtml(segment.text) + '</span></p>';
   }
 
   async function loadMeta(ep) {
@@ -387,7 +390,7 @@ var L16Pod = (() => {
       '</span><span>' + escapeHtml(word.meaning) + '</span></button></li>'
     ).join('');
     byId('transcript').innerHTML = ep.meta.segments.map(segment =>
-      '<li><strong>' + speaker(segment.role) + '</strong><span>' + escapeHtml(segment.text) + '</span></li>'
+      '<li><strong>' + escapeHtml(speaker(segment.role)) + '</strong><span>' + escapeHtml(segment.text) + '</span></li>'
     ).join('');
     byId('dialogue').innerHTML = ep.meta.segments.map((segment, index) =>
       ['intro', 'word', 'outro'].includes(segment.kind) ? cueMarkup(segment, ' data-index="' + index + '"') : ''
@@ -453,7 +456,7 @@ var L16Pod = (() => {
     const playing = !audio.paused && !audio.ended;
     const toggle = byId('play-toggle');
     toggle.classList.toggle('l16p-playing', playing);
-    toggle.querySelector('span').textContent = playing ? '暂停' : '播放';
+    toggle.setAttribute('aria-label', playing ? '暂停' : '播放');
     byId('speed').querySelector('span').textContent = (sleeping ? 0.9 : rate) + '× 倍速';
     byId('speed').disabled = sleeping;
     byId('sleep').querySelector('span').textContent = sleeping ? '取消睡前' : '睡前';
@@ -634,6 +637,17 @@ var L16Pod = (() => {
   byId('rewind').addEventListener('click', () => pipNudge(-10));
   byId('forward').addEventListener('click', () => pipNudge(10));
   byId('play-toggle').addEventListener('click', pipToggle);
+  sheet.addEventListener('keydown', event => {
+    if (!sheetVisible() || current === null || event.defaultPrevented || event.isComposing) return;
+    if (event.key !== ' ' && event.code !== 'Space') return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target;
+    if (target.isContentEditable || target.closest(
+      'input, textarea, select, option, button, a, summary, audio, video, [role="button"], [role="link"], [role="slider"], [role="textbox"]'
+    )) return;
+    event.preventDefault();
+    if (!event.repeat) pipToggle();
+  });
   byId('speed').addEventListener('click', () => {
     pipSetRate(SPEED_OPTIONS[(SPEED_OPTIONS.indexOf(rate) + 1) % SPEED_OPTIONS.length]);
   });
