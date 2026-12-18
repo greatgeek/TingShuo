@@ -64,7 +64,7 @@ function build(){
  $('#reset').innerHTML=icon('reset')+'重置';
  $('#tabs').innerHTML=tabs.map((t,i)=>btn('view'+i,'<i>0'+(i+1)+'</i>'+t)).join('');
  $('#lesson').innerHTML='<header>'+icon('book')+'<b>语法本</b>'+icon('right')+'初级上<small>听说</small></header><div class="page"><h1>第15课 <span lang="ja">'+rubyText('試験勉強')+'</span></h1><p class="meta">5 个语法点 · 3 个表达扩展 · 41 条例句</p><div class="today">'+art(-1)+'<div><b>今日语法记忆</b><small id="status"></small></div>'+btn('today','开始练习','primary')+'</div>'+
- lessons.map(([title,j,z,i],k)=>(k===0||k===5?'<div class="group"><b>'+(k?'表达扩展':'语法解释')+'</b><small>'+(k?3:5)+' 个知识点</small></div>':'')+'<article class="point"><div class="line">'+btn('open'+k,'<em>'+(k+1)+'</em><span>'+title+'</span>'+icon('down'),'expand','aria-expanded="false" aria-controls="ex'+k+'"')+(i==null?'':btn('learn'+i,'<span>练一句</span>','practice','aria-label="'+title+'，练一句"'))+'</div><div class="ex" id="ex'+k+'" hidden>'+spoken(clips.indexOf(j),'<small>教材例句</small><p lang="ja">'+rubyText(j)+'</p>'+z,'book','教材例句 '+j)+'</div></article>').join('')+
+ lessons.map(([title,j,z,i],k)=>(k===0||k===5?'<div class="group"><b>'+(k?'表达扩展':'语法解释')+'</b><small>'+(k?3:5)+' 个知识点</small></div>':'')+'<article class="point"><div class="line">'+btn('open'+k,'<em>'+(k+1)+'</em><span>'+title+'</span>'+icon('down'),'expand','aria-expanded="false" aria-controls="ex'+k+'"')+detailLink(k+1)+(i==null?'':btn('learn'+i,'<span>练一句</span>','practice','aria-label="'+title+'，练一句"'))+'</div><div class="ex" id="ex'+k+'" hidden>'+spoken(clips.indexOf(j),'<small>教材例句</small><p lang="ja">'+rubyText(j)+'</p>'+z,'book','教材例句 '+j)+'</div></article>').join('')+
  '<p class="note">原型示意 · 先用文字和简图，后续可换两格插图</p></div>';
 }
 function sync(){
@@ -175,17 +175,90 @@ function summary(){
  const a=marks[mode],done=a.filter(Boolean).length, retry=a.filter(x=>x==='retry').length;
  return '<div class="outcome">'+art(-1)+'<h2>'+tabs[mode]+' · 已练 '+done+' / '+count()+'</h2><p style="margin-top:9px">'+(retry?retry+' 项明天再试，其余按间隔复习。':'这一轮已完成。')+'</p></div>'+actions(btn('closeEnd','回语法本','outline')+btn('again','再练一轮','primary'))
 }
+// 详情覆盖当前视图，不重绘下层卡片。退出时沿用原来的 DOM、滚动位置和进度。
+const detail=$('#detail');
+let detailOpener=null;
+function detailLink(point,fromCard=false){
+ const name='查看第'+point+'点详情';
+ return btn((fromCard?'rule':'detail')+point,'<span>详情</span>','detail-link',
+  'aria-label="'+name+'" aria-haspopup="dialog" aria-controls="detail" aria-expanded="false"');
+}
+function escapeText(value){
+ return value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+}
+function detailRuby([word,kana]){
+ if(!kana)return escapeText(word);
+ // 保留本课同字异读。拆开「買い物」「間に合いません」「読み方」中的假名。
+ const split={'買い物':[['買','か'],['い'],['物','もの']],
+  '間に合いません':[['間','ま'],['に'],['合','あ'],['いません']],
+  '読み方':[['読','よ'],['み'],['方','かた']]};
+ if(split[word])return split[word].map(detailRuby).join('');
+ let start=0,end=word.length;
+ while(start<end&&word[start]===kana[start])start++;
+ while(end>start&&word[end-1]===kana[kana.length-word.length+end-1])end--;
+ if(start===end)return escapeText(word);
+ const base=word.slice(start,end), rt=kana.slice(start,kana.length-word.length+end);
+ return escapeText(word.slice(0,start))+'<ruby>'+escapeText(base)+'<rt>'+escapeText(rt)+'</rt></ruby>'+escapeText(word.slice(end));
+}
+function detailProse(text){
+ const jpWords={英語:'えいご',僕:'ぼく',協力:'きょうりょく',助:'たす',願:'ねが',後:'あと',最後:'さいご'};
+ const insert=jp=>jp.replace(/英語|僕|協力|助|願|最後|後/g,w=>'<ruby lang="ja">'+w+'<rt>'+jpWords[w]+'</rt></ruby>');
+ return escapeText(text).replace(/僕も協力しますよ。|英語なら|協力します|助かります|お願いします|その後|最後に/g,insert);
+}
+function detailExample(e){
+ const id=clips.indexOf(e.text);
+ const speaker=e.speaker?'<span class="speaker-name">'+escapeText(e.speaker)+'</span>':'';
+ const audio=id<0?'':voiceBtn(id,'detail'+e.seq+'-','教材例句 '+escapeText(e.text));
+ return '<div class="detail-example" data-seq="'+e.seq+'">'+speaker+'<div class="detail-copy">'+
+  '<p class="detail-ja" lang="ja">'+e.ruby.map(detailRuby).join('')+'</p>'+
+  '<p class="detail-zh">'+escapeText(e.translation)+'</p></div>'+audio+'</div>';
+}
+function openDetail(opener,point){
+ const p=lessonPoints.find(row=>row.seq===point);
+ const audible=p.examples.filter(e=>clips.includes(e.text)).length;
+ const content=p.body.map(b=>{
+  if(b.type==='ex')return detailExample(p.examples.find(e=>e.seq===b.seq));
+  const heading=/^（[１２３]）/.test(b.text);
+  return heading?'<h3 class="detail-text">'+detailProse(b.text)+'</h3>':'<p class="detail-text">'+detailProse(b.text)+'</p>';
+ }).join('');
+ detailOpener=opener;
+ opener.setAttribute('aria-expanded','true');
+ live('');
+ detail.innerHTML='<div class="detail-top"><b id="detail-context">'+icon('book')+'原语法本 · 第15课 · 第'+point+'点</b>'+
+  btn('dismiss',icon('close'),'','aria-label="收起语法详情"')+'</div>'+
+  '<div class="detail-body" tabindex="0" role="region" aria-label="教材正文与例句">'+
+  '<div class="detail-type">'+(p.section==='grammar'?'语法解释':'表达扩展')+'</div>'+
+  '<h2 id="detail-title">'+escapeText(p.pattern)+'</h2>'+
+  '<p class="detail-count">'+p.examples.length+' 条例句 · '+audible+' 条可听，未配音的例句不显示喇叭</p>'+
+  '<div class="detail-paper">'+(p.formation?'<p class="formation">接续　'+escapeText(p.formation)+'</p>':'')+content+'</div></div>'+
+  '<div class="detail-foot">'+btn('returnDetail',icon('left')+(mode?'返回记忆卡':'返回语法本'),mode?'primary':'mint')+'</div>';
+ detail.hidden=false;
+ detail.querySelector('[data-act=dismiss]').focus({preventScroll:true});
+ for(const el of [$('nav'),$('#shade'),$('#lesson')])el.inert=true;
+}
+function closeDetail(){
+ stopVoice();
+ detail.hidden=true;
+ detail.replaceChildren();
+ $('nav').inert=$('#shade').inert=false;
+ $('#lesson').inert=!!mode;
+ detailOpener.setAttribute('aria-expanded','false');
+ detailOpener.focus({preventScroll:true});
+ detailOpener=null;
+}
 function render(keep=false){
  stopVoice();
  const total=count(),end=n===total,old=$('.scroll')?.scrollTop||0;
  const html=end?summary():mode===2?reviewView():s.last?say(9):learnView();
- $('#sheet').innerHTML='<div class="top"><div><b>'+icon('card')+['','语法新学','今天复习','隔天再试'][mode]+'</b><small>第 '+Math.min(n+1,total)+' / '+total+(mode===2?' 句':' 张')+'</small></div>'+btn('close',icon('close'),'','aria-label="关闭记忆卡"')+'</div><div class="meter">'+Array.from({length:total},(_,k)=>'<i class="'+(k<=n?'on':'')+'"></i>').join('')+'</div><div class="scroll" tabindex="-1" aria-live="polite">'+html+'</div>'+(end?'':'<div class="controls">'+btn('prev',icon('left')+'上一'+(mode===2?'句':'张'))+'<small>日语朗读 · 离线</small>'+btn('next','下一'+(mode===2?'句':'张')+icon('right'))+'</div>');
+ $('#sheet').innerHTML='<div class="top"><div><b>'+icon('card')+['','语法新学','今天复习','隔天再试'][mode]+'</b><small>第 '+Math.min(n+1,total)+' / '+total+(mode===2?' 句':' 张')+'</small></div>'+(end?'':detailLink((mode===2?[6,7,7,2]:[6,7,2])[n],true))+btn('close',icon('close'),'','aria-label="关闭记忆卡"')+'</div><div class="meter">'+Array.from({length:total},(_,k)=>'<i class="'+(k<=n?'on':'')+'"></i>').join('')+'</div><div class="scroll" tabindex="-1" aria-live="polite">'+html+'</div>'+(end?'':'<div class="controls">'+btn('prev',icon('left')+'上一'+(mode===2?'句':'张'))+'<small>日语朗读 · 离线</small>'+btn('next','下一'+(mode===2?'句':'张')+icon('right'))+'</div>');
  if(keep)$('.scroll').scrollTop=old;
 }
 function act(b){
  const a=b.dataset.act,k=Number(a.slice(-1));
  if(a.startsWith('play-'))return speak(b);
  stopVoice();
+ if(a==='dismiss'||a==='returnDetail')return closeDetail();
+ if(a.startsWith('detail')||a.startsWith('rule'))return openDetail(b,k);
  if(a==='reset'){reset();live('已重置原型');return}
  if(a.startsWith('open')){
  const el=$('#ex'+k);el.hidden=!el.hidden;b.setAttribute('aria-expanded',!el.hidden);
@@ -221,7 +294,16 @@ document.addEventListener('click',e=>{
  if(e.target===$('#shade')){go(0);return}
  const b=e.target.closest('button');if(!b)return;
  const key=b.dataset.act;act(b);
- if(mode&&e.detail===0&&!b.isConnected)($('[data-act="'+key+'"]')||$('.scroll')).focus({preventScroll:true});
+ if(mode&&!['dismiss','returnDetail'].includes(key)&&e.detail===0&&!b.isConnected)($('[data-act="'+key+'"]')||$('.scroll')).focus({preventScroll:true});
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&mode)go(0)});
+document.addEventListener('keydown',e=>{
+ if(detail.hidden){if(e.key==='Escape'&&mode)go(0);return}
+ if(e.key==='Escape'){e.preventDefault();closeDetail()}
+ if(e.key==='Tab'){
+  const first=detail.querySelector('[data-act=dismiss]'),last=detail.querySelector('[data-act=returnDetail]');
+  if((e.shiftKey&&document.activeElement===first)||(!e.shiftKey&&document.activeElement===last)){
+   e.preventDefault();(e.shiftKey?last:first).focus();
+  }
+ }
+});
 reset();
