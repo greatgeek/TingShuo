@@ -100,7 +100,7 @@ button.coral{background:#faeae1;color:#ac402e}
 .answer{padding:14px;background:#eff6f1;border-radius:16px;margin:9px 0}
 .jp{font:700 23px/1.5 var(--serif);line-break:strict;color:#203b50;overflow-wrap:anywhere}
 .jp mark{color:#af3f2a;background:transparent;border-bottom:2px solid #eac7b9}
-.kana{font-size:13px;color:#536962;margin:5px 0;line-height:1.6;overflow-wrap:anywhere}
+
 .trans{font-size:14px}
 .answer .tag{margin-bottom:5px;color:var(--green)}
 .answer.dual .jp{font-size:19px}
@@ -136,15 +136,15 @@ main{height:100%;width:min(100%,430px);border-radius:20px 20px 0 0}
 .control small{font-size:10px}.answer{padding:11px}.bar{margin-bottom:10px}.actions{margin-top:12px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-.jp,.kana,.hint,.scene p,.prompt{text-wrap:pretty}
-.answer.dual .jp,.answer.dual .kana{text-wrap:balance}
+.jp,.hint,.scene p,.prompt{text-wrap:pretty}
+
 .scroll{scroll-padding-block:13px}
 #tabs button[aria-pressed=true]:hover{background:#fffdf8}
 @media (max-width:960px){#tabs button:active{transform:none}}
 
 .compare{padding:4px 9px 7px;margin-top:7px}
 .compare .answer{margin:3px 0 0;padding:8px 11px;background:#fffdf8}
-.compare .kana{margin:3px 0}
+
 .compare .jp{font-size:18px}
 .bar h3{margin:0}
 .aside+.prompt{margin-top:10px}
@@ -152,7 +152,7 @@ main{height:100%;width:min(100%,430px);border-radius:20px 20px 0 0}
 .compare .answer{padding:6px 10px}
 .compare .jp{font-size:17px}
 .compare .tag{margin-bottom:1px}
-.compare .kana{margin:1px 0}
+
 .compare .trans{font-size:13px}
 .scroll:has(.compare){padding-block:4px}
 }
@@ -178,5 +178,18 @@ main{height:100%;width:min(100%,430px);border-radius:20px 20px 0 0}
 .hint small .words{font-size:13px}
 .hint .words{text-wrap:pretty}
 .compare .row{justify-content:space-between}
-.compare .words .kana{text-wrap:pretty}
+
 @media(max-width:380px){.words .jp{font-size:19px}.compare .words .jp{font-size:16px}.spoken{gap:7px}.hint .words{font-size:15px}}
+/* Keep furigana in the same inline box as the kanji. */
+ruby{ruby-position:over;ruby-align:center;white-space:nowrap;overflow-wrap:normal}
+rt{font:500 11px/1.1 "Yu Gothic","Hiragino Sans","Microsoft YaHei UI",sans-serif;letter-spacing:0;color:#475e62;text-align:center}
+mark rt{color:#984129}
+.ex .words p:has(ruby),.words .jp:has(ruby){line-height:2;margin:4px 0}
+.words:has(ruby),.small:has(ruby),.response:has(ruby){line-height:1.9}
+.hint .words:has(ruby),.aside .words:has(ruby),.choice span:has(ruby){line-height:2.1}
+.spoken .choice{gap:10px;align-items:baseline}
+.choice span{min-width:0;line-break:strict;text-wrap:balance}
+.ex .words p{text-wrap:balance}
+.ex .words p:has(ruby){font-size:17px}
+h1 span:has(ruby){line-height:1.6}
+@media(max-width:380px){.ex .words p:has(ruby){font-size:16px}.ex{padding-inline:13px}}

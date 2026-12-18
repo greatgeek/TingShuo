@@ -29,7 +29,7 @@ const learn=[
 {title:'用手机学外语',id:3,scene:'你每天拿起手机，学一会儿外语。',ask:'“我用手机学外语”怎么说？',tip:'手机是工具，外语是学习的内容。',why:'「で」前面是用的工具，「を」前面是学的内容。'}
 ];
 const nextDay=[
-{title:'换个动作',id:5,scene:'办公室门口还有一摞文件没搬。',ask:'你想帮忙搬文件，怎么开口？',tip:'運びます（はこびます）是“搬运”。试着换掉「ます」。',why:'换了动词，主动帮忙的问法相同。'},
+{title:'换个动作',id:5,scene:'办公室门口还有一摞文件没搬。',ask:'你想帮忙搬文件，怎么开口？',tip:'運びます是“搬运”。试着换掉「ます」。',why:'换了动词，主动帮忙的问法相同。'},
 {title:'换个条件',id:2,scene:'老师要帮你整理资料，你自己能行。',ask:'先礼貌地婉拒老师，再道谢。',tip:'说自己没问题，再道谢。',why:'第 7 点情景题 · 婉拒帮助。'},
 {title:'听出「で」的意思',id:9,ask:'「で」在这里表示地点、手段还是原因？',tip:'想一想，你是借助什么查资料的？',why:'这里表示手段。收起日文，再看中文说一次。'}
 ];
@@ -42,14 +42,29 @@ const reviews=[
 let mode=0,n=0,s,marks,playing,notifyTimer,opener;
 const btn=(a,t,c='',attr='')=>'<button data-act="'+a+'" class="'+c+'" '+attr+'>'+t+'</button>';
 const jp=i=>lines[i][0].replaceAll('*','');
-const blank=i=>lines[i][0].replace(/\*([^*]+)\*/g,(_,x)=>x.length===1?'＿':'＿＿＿');
+// 本课教材的读音，去掉送假名。原始句子仍用于音频索引和读屏标签。
+const readings={
+ 本:'ほん',読:'よ',外国語:'がいこくご',勉強:'べんきょう',午後:'ごご',会:'あ',
+ 今日:'きょう',授業:'じゅぎょう',何:'なに',質問:'しつもん',手伝:'てつだ',願:'ねが',
+ 原稿:'げんこう',書:'か',大丈夫:'だいじょうぶ',荷物:'にもつ',持:'も',運:'はこ',
+ 私:'わたし',喫茶店:'きっさてん',小説:'しょうせつ',病気:'びょうき',学校:'がっこう',
+ 休:'やす',資料:'しりょう',調:'しら',試験:'しけん'
+};
+const readingPattern=new RegExp(Object.keys(readings).sort((a,b)=>b.length-a.length).join('|'),'gu');
+function rubyText(text){
+ return text.replace(readingPattern,kanji=>'<ruby lang="ja">'+kanji+'<rt>'+readings[kanji]+'</rt></ruby>');
+}
+function quotedJapanese(text){
+ return text.replace(/「([^」]+)」/g,(_,quote)=>'「'+rubyText(quote)+'」');
+}
+const blank=i=>rubyText(lines[i][0].replace(/\*([^*]+)\*/g,(_,x)=>x.length===1?'＿':'＿＿＿'));
 const live=t=>{clearTimeout(notifyTimer);$('#toast').textContent=t;notifyTimer=setTimeout(()=>$('#toast').textContent='',1850)};
 const count=()=>[0,3,4,3][mode];
 function build(){
  $('#reset').innerHTML=icon('reset')+'重置';
  $('#tabs').innerHTML=tabs.map((t,i)=>btn('view'+i,'<i>0'+(i+1)+'</i>'+t)).join('');
- $('#lesson').innerHTML='<header>'+icon('book')+'<b>语法本</b>'+icon('right')+'初级上<small>听说</small></header><div class="page"><h1>第15课 <span lang="ja">試験勉強</span></h1><p class="meta">5 个语法点 · 3 个表达扩展 · 41 条例句</p><div class="today">'+art(-1)+'<div><b>今日语法记忆</b><small id="status"></small></div>'+btn('today','开始练习','primary')+'</div>'+
- lessons.map(([title,j,z,i],k)=>(k===0||k===5?'<div class="group"><b>'+(k?'表达扩展':'语法解释')+'</b><small>'+(k?3:5)+' 个知识点</small></div>':'')+'<article class="point"><div class="line">'+btn('open'+k,'<em>'+(k+1)+'</em><span>'+title+'</span>'+icon('down'),'expand','aria-expanded="false" aria-controls="ex'+k+'"')+(i==null?'':btn('learn'+i,'<span>练一句</span>','practice','aria-label="'+title+'，练一句"'))+'</div><div class="ex" id="ex'+k+'" hidden>'+spoken(clips.indexOf(j),'<small>教材例句</small><p lang="ja">'+j+'</p>'+z,'book','教材例句 '+j)+'</div></article>').join('')+
+ $('#lesson').innerHTML='<header>'+icon('book')+'<b>语法本</b>'+icon('right')+'初级上<small>听说</small></header><div class="page"><h1>第15课 <span lang="ja">'+rubyText('試験勉強')+'</span></h1><p class="meta">5 个语法点 · 3 个表达扩展 · 41 条例句</p><div class="today">'+art(-1)+'<div><b>今日语法记忆</b><small id="status"></small></div>'+btn('today','开始练习','primary')+'</div>'+
+ lessons.map(([title,j,z,i],k)=>(k===0||k===5?'<div class="group"><b>'+(k?'表达扩展':'语法解释')+'</b><small>'+(k?3:5)+' 个知识点</small></div>':'')+'<article class="point"><div class="line">'+btn('open'+k,'<em>'+(k+1)+'</em><span>'+title+'</span>'+icon('down'),'expand','aria-expanded="false" aria-controls="ex'+k+'"')+(i==null?'':btn('learn'+i,'<span>练一句</span>','practice','aria-label="'+title+'，练一句"'))+'</div><div class="ex" id="ex'+k+'" hidden>'+spoken(clips.indexOf(j),'<small>教材例句</small><p lang="ja">'+rubyText(j)+'</p>'+z,'book','教材例句 '+j)+'</div></article>').join('')+
  '<p class="note">原型示意 · 先用文字和简图，后续可换两格插图</p></div>';
 }
 function sync(){
@@ -107,8 +122,8 @@ function listen(t){
  return '<div class="listen">'+playButton('main','')+'<b>'+t+'</b><p>点喇叭听原句，再点可停止</p></div>';
 }
 function reveal(i,label='',dual=false){
- const [a,k,z]=lines[i];
- return '<div class="answer '+(dual?'dual':'')+'">'+spoken(i,(label?'<div class="tag">'+label+'</div>':'')+'<p class="jp" lang="ja">'+(s.hide?blank(i):a.replace(/\*([^*]+)\*/g,'<mark>$1</mark>').replace('ありがとうございます。','<span style="white-space:nowrap">ありがとうございます。</span>'))+'</p>'+(s.hide?'':'<p class="kana" lang="ja">'+k+'</p>')+'<p class="trans">'+z+'</p>','answer',s.hide?'完整例句':'日语例句 '+jp(i))+'</div>';
+ const [a,,z]=lines[i];
+ return '<div class="answer '+(dual?'dual':'')+'">'+spoken(i,(label?'<div class="tag">'+label+'</div>':'')+'<p class="jp" lang="ja">'+(s.hide?blank(i):rubyText(a).replace(/\*([^*]+)\*/g,'<mark>$1</mark>').replace('ありがとうございます。','<span style="white-space:nowrap">ありがとうございます。</span>'))+'</p><p class="trans">'+z+'</p>','answer',s.hide?'完整例句':'日语例句 '+jp(i))+'</div>';
 }
 function mask(){
  return btn('mask',icon('mask')+(s.hide?'显示关键词':'遮关键词'),'link','aria-pressed="'+s.hide+'"')
@@ -118,7 +133,7 @@ function grade(){
  return '<h3 style="margin-top:13px">刚才说出来了吗？</h3><div class="actions rate">'+['说出来了','想了一下','忘了'].map((x,k)=>btn('rate'+k,x,['mint','soft','coral'][k])).join('')+'</div>'
 }
 function entryHint(i,tip,dual=false){
- const a=s.hint?'<div class="hint" lang="ja">'+(dual?spoken(1,'接受　'+blank(1),'hint','接受的回答')+spoken(2,'婉拒　'+blank(2),'hint','婉拒的回答'):spoken(i,blank(i),'hint','完整例句'))+(s.hint===2?'<small lang="zh-CN">'+(i===5?spoken(15,tip,'word','动词 運びます'):tip)+'</small>':'')+'</div>':'';
+ const a=s.hint?'<div class="hint" lang="ja">'+(dual?spoken(1,'接受　'+blank(1),'hint','接受的回答')+spoken(2,'婉拒　'+blank(2),'hint','婉拒的回答'):spoken(i,blank(i),'hint','完整例句'))+(s.hint===2?'<small lang="zh-CN">'+(i===5?spoken(15,rubyText(tip),'word','动词 運びます'):tip)+'</small>':'')+'</div>':'';
  return a+actions(btn('hint',icon('bulb')+['提示','再提示','收起提示'][s.hint],'outline','aria-expanded="'+!!s.hint+'"')+btn('reveal','揭晓','primary'))
 }
 function bar(tag,title,withAudio=true){
@@ -132,12 +147,12 @@ function learnView(){
  if(!s.show){
  if(listening&&!s.sub)h+=listen('先听日语猜意思');
  else if(!listening)h+='<div class="scene">'+art(n)+'<p>'+d.scene+'</p></div>';
- if(dual||listening)h+=btn('sub',(s.sub?'收起':'查看')+(dual?'同学的问句':'日语字幕')+icon('down'),'link','aria-expanded="'+s.sub+'"')+(s.sub?'<div class="aside">'+spoken(dual?6:9,'<span lang="ja">'+jp(dual?6:9)+'</span>'+(dual?'<br><small>'+lines[6][1]+'　'+lines[6][2]+'</small>':''),'sub')+'</div>':'');
+ if(dual||listening)h+=btn('sub',(s.sub?'收起':'查看')+(dual?'同学的问句':'日语字幕')+icon('down'),'link','aria-expanded="'+s.sub+'"')+(s.sub?'<div class="aside">'+spoken(dual?6:9,'<span lang="ja">'+rubyText(jp(dual?6:9))+'</span>'+(dual?'<br><small>'+lines[6][2]+'</small>':''),'sub')+'</div>':'');
  return h+'<p class="prompt">'+d.ask+'</p>'+entryHint(d.id,d.tip,dual);
  }
  if(dual)h+=reveal(1,'接受 · 递过去',true)+reveal(2,'婉拒 · 自己拿稳',true);
  else h+=reveal(d.id,tomorrow&&n===0?'第 6 点测验答案':'教材原句');
- h+='<div class="small">'+d.why+'</div><div class="aux">'+mask();
+ h+='<div class="small">'+quotedJapanese(d.why)+'</div><div class="aux">'+mask();
  if(!tomorrow&&n!==1)h+=btn('extra',icon('swap')+(s.extra?'收起':n===0?'换个动作':'对比听辨'),'link','aria-expanded="'+!!s.extra+'"');
  h+='</div>';
  if(s.extra)h='<div class="bar"><h3>'+(n===0?'换个动作':'对比听辨 · 两种「で」')+'</h3>'+btn('extra',icon('left')+'回原句','link','aria-expanded="true"')+'</div>';
@@ -153,7 +168,7 @@ function say(i){
 function reviewView(){
  const [question,choices,correct,why]=reviews[n];
  if(s.phase===0)return bar('第 1 步 · 听辨','先听日语猜意思',false)+(s.show?'':listen('这句话是什么意思？'))+(s.show?reveal(n)+actions(btn('phase','换个情境选说法'+icon('right'),'primary')):actions(btn('reveal','揭晓字幕和意思','primary')));
- if(s.phase===1)return bar('第 2 步 · 选择','换个情境选说法',false)+'<div class="prompt">'+question+'</div>'+choices.map((item,i)=>{const answer=btn('choose'+i,(i?'B　':'A　')+item,'choice '+(s.choice===i&&correct!==i?'wrong':''),'aria-pressed="'+(s.choice===i)+'"');return n===3?answer:spoken(clips.indexOf(item),answer,'option'+i+'-','选项 '+(i?'B':'A'))}).join('')+(s.choice<0?'':'<div class="response '+(s.choice===correct?'':'bad')+'">'+(s.choice===correct?'选对了。':'再想一下。')+why+'</div>')+(s.choice===correct?actions(btn('phase','只看中文说整句'+icon('right'),'primary')):'');
+ if(s.phase===1)return bar('第 2 步 · 选择','换个情境选说法',false)+'<div class="prompt">'+question+'</div>'+choices.map((item,i)=>{const answer=btn('choose'+i,(i?'B':'A')+'<span lang="ja">'+rubyText(item)+'</span>','choice '+(s.choice===i&&correct!==i?'wrong':''),'aria-pressed="'+(s.choice===i)+'"');return n===3?answer:spoken(clips.indexOf(item),answer,'option'+i+'-','选项 '+(i?'B':'A'))}).join('')+(s.choice<0?'':'<div class="response '+(s.choice===correct?'':'bad')+'">'+(s.choice===correct?'选对了。':'再想一下。')+quotedJapanese(why)+'</div>')+(s.choice===correct?actions(btn('phase','只看中文说整句'+icon('right'),'primary')):'');
  return say(n)
 }
 function summary(){
