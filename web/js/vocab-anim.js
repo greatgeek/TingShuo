@@ -169,6 +169,16 @@ window.VocabAnim = (() => {
       if (document.activeElement === a.at(-1) && !ev.shiftKey) {ev.preventDefault(); a[0].focus();}
       else if (document.activeElement === a[0] && ev.shiftKey) {ev.preventDefault(); a.at(-1).focus();}
     }
+    if (ev.key !== ' ' && ev.key !== 'Spacebar' && ev.code !== 'Space' && ev.code !== 'Spacebar') return;
+    if (!root.classList.contains('on') || ev.ctrlKey || ev.metaKey || ev.altKey || skipShortcut(ev)) return;
+    const v = sheet ? sheet.querySelector('video') : video;
+    if (!v || ev.target === v) return;
+    ev.preventDefault();
+    if (ev.repeat) return;
+    if (v.paused || v.ended) {
+      if (v.ended) v.currentTime = 0;
+      play(v);
+    } else v.pause();
   });
   function clip(words, i = 0) {
     const w = words[i];
