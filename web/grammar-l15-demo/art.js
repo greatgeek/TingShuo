@@ -1,0 +1,23 @@
+'use strict';
+const paths={
+ book:'M12 6Q8 3 2 5V20Q8 18 12 21Q16 18 22 20V5Q16 3 12 6V21',
+ down:'m6 9 6 6 6-6',left:'m15 6-6 6 6 6',right:'m9 6 6 6-6 6',close:'M6 6l12 12M18 6 6 18',
+ reset:'M3 4v6h6M3 10a9 9 0 1 1 1 7',play:'M7 4v16l13-8Z',stop:'M8 5v14M16 5v14',
+ card:'M3 8h16v13H3zM6 5h16v13M7 13h8M7 17h5',bulb:'M9 18v-2C1 9 7 3 12 3s11 6 3 13v2zM10 21h4',
+ mask:'M3 3l18 18M9 5Q16 3 22 12l-3 4M5 8l-3 4q5 9 14 6M10 10a3 3 0 0 0 4 4',check:'m5 12 4 4L20 5',swap:'M3 8h17l-4-4M21 16H4l4 4'
+};
+function icon(k){return '<svg aria-hidden="true" class="'+k+'" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'}
+function art(which){
+ const mini=which===-1;
+ const paper='<rect x="-22" y="-26" width="44" height="54" rx="5" fill="#fffdf6"/><path d="M-12-5h24M-12 3H6M-12 11h14" stroke="#91a9a0"/><path d="M-12-15h11" stroke="#cf6243" stroke-width="3"/>';
+ const stack=Array.from({length:5},(_,i)=>'<g transform="translate('+(111+[4,0,9,6,2][i])+','+(100-i*12)+')"><rect x="0" y="-7" width="102" height="12" rx="3" fill="#fffdf6"/><path d="M8-1h85" stroke="#dbd0b8"/><path d="M17 -7H-3q-6 7 0 12h20" fill="'+['#e08b64','#88b6a1','#f0ce8c','#fffdf6','#88b6a1'][i]+'"/></g>').join('');
+ const common='<ellipse cx="165" cy="110" rx="99" ry="6" fill="#e4daca" stroke="none"/><circle cx="170" cy="68" r="56" fill="#f2dfbd" stroke="none"/><path d="M50 109h217M68 104h13M250 104h8" stroke="#b8ad95"/><path d="M82 47v14m-7-7h14m147-33v12m-6-6h12" stroke="#b78a4c"/><circle cx="98" cy="24" r="2.5" stroke="none" fill="#dc8058"/><path d="M66 90q7-15 15-12-1 10-15 12M66 90q1-14-10-20-4 13 10 20" fill="#76a58e"/>';
+ const scenes=[
+ stack+'<g transform="translate(178 47) rotate(12)"><path d="M-29-23h58l11 18h-58Z" fill="#fffef9"/><path d="M-15-17h31m-28 6h24" stroke="#8ba99e"/></g><path d="M137 39h17l-3 12h-11z" fill="#24465b"/><path d="M142 39l-2-8q5-10 10 0l-1 8"/><g transform="translate(204 103) rotate(-54)"><path d="M0 0l11-4h56v8H11Z" fill="#f5c377"/><path d="M11-4v8m47-8v8"/><rect x="61" y="-4" width="9" height="8" rx="2" fill="#d66a51"/></g>',
+ '<g transform="translate(95 60) rotate(-5)"><rect width="96" height="48" rx="6" fill="#e5ac63"/><path d="M10 3v-13h36l9 10h34v25H10Z" fill="#fffdf8"/><rect y="5" width="96" height="43" rx="6" fill="#efbd77"/><rect x="10" y="17" width="25" height="11" rx="2" fill="#fffdf8"/></g><path d="M131 14h48q14 0 14 13v8q0 12-14 12h-26l-12 10 1-10h-11q-13 0-13-12v-8q0-13 13-13Z" fill="#fffef7"/><path d="M139 30h1m13 0h1m13 0h1" stroke-width="5"/><path d="M187 42h39q15 0 15 14v9q0 13-15 13h-3l3 10-15-10h-24q-14 0-14-13v-9q0-14 14-14Z" fill="#489789"/><path d="M198 60l6 6 13-14" stroke="#fff" stroke-width="3"/>',
+ '<g transform="translate(104 15) rotate(7 30 45)"><rect width="59" height="94" rx="9" fill="#345669"/><rect x="4" y="4" width="51" height="85" rx="6" fill="#f2fff6"/><path d="M22 8h14M13 61h32m-32 7h20M22 85h14"/><circle cx="29" cy="35" r="17" fill="#a0d2b6"/><path d="M20 34l7 7 11-12" stroke-width="3"/></g><path d="M200 45q-5-6 0-13m10 12q-4-5 1-13" stroke="#af9b7c"/><path d="M178 60h46q15 0 11 13-3 8-14 7" fill="#fffef8"/><path d="M178 59h45v15q0 15-23 15t-22-15z" fill="#e88d65"/><ellipse cx="200" cy="59" rx="22" ry="5" fill="#fffdf8"/><path d="M186 59h28" stroke="#995233" stroke-width="3"/><rect x="164" y="89" width="79" height="10" rx="4" fill="#fffdf6"/><rect x="160" y="99" width="87" height="10" rx="4" fill="#76a58e"/>',
+ '<path d="M152 44V24q0-6 6-6h13q6 0 6 6v20" fill="none" stroke-width="4"/><rect x="136" y="98" width="10" height="11" rx="4" fill="#345669"/><rect x="182" y="98" width="10" height="11" rx="4" fill="#345669"/><rect x="123" y="36" width="82" height="66" rx="11" fill="#79b9a0"/><path d="M136 37v64m55-64v64M124 60h80" stroke="#3c716b"/><rect x="145" y="54" width="12" height="13" rx="3" fill="#ffdc97"/><path d="m183 37 9 18" stroke="#345669"/><g transform="translate(195 62) rotate(-22)"><rect x="-9" y="-10" width="18" height="23" rx="3" fill="#fffdf8"/><path d="M-4 3h8m-8 4h6" stroke="#dc7251"/></g>'
+ ];
+ const cover='<g transform="translate(38 36) rotate(-15)"><rect x="-28" y="-27" width="45" height="53" rx="5" fill="#65aa96"/></g><g transform="translate(46 37) rotate(11)">'+paper+'</g><circle cx="63" cy="55" r="12" fill="#14786d" stroke="none"/><path d="m58 55 4 4 6-8" stroke="#fff" stroke-width="2.5"/>';
+ return '<svg class="art" aria-hidden="true" viewBox="'+(mini?'0 0 80 74':'0 0 320 126')+'" stroke="#365465" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none">'+(mini?cover:common+scenes[which])+'</svg>'
+}
