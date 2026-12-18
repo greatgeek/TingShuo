@@ -83,7 +83,33 @@ function go(m,i=0){
 }
 const speakerSvg='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
 const stopSvg='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>';
-const clips=[...lines.map((_,i)=>jp(i)),...[0,2,3,4,7].map(i=>lessons[i][1]),'運びます。'];
+const clips=[...lines.map((_,i)=>jp(i)),...[0,2,3,4,7].map(i=>lessons[i][1]),'運びます。',
+ // 详情新增录音，按 audio/16.mp3 起的文件编号排列，同文共用。
+ '資料を調べます。', // 16
+ 'メールはよく送りますが、手紙はあまり書きません。', // 17
+ '休みの日は、よく映画を見ます。買い物もします。', // 18
+ '伊藤先生のゼミでデータを集めました。', // 19
+ '日本では、口頭試験はどんな準備をしますか。', // 20
+ '日本人はお箸で料理を食べます。', // 21
+ '中村さんは毎日、試験勉強で大変なんですよ。', // 22
+ '地震で電車が止まりました。', // 23
+ '中村さんにメールで資料を送ります。', // 24
+ '友達に簡単なやり方を聞きます。', // 25
+ '日本語の小説なら、家には何冊かありますよ。', // 26
+ '新しいパソコンがほしいんですが。', // 27
+ '一緒に喫茶店に行きましょうか。', // 28
+ 'コーヒーなら、スタバのがいいですね。', // 29
+ '経済のグローバリゼーションについてです。', // 30
+ '先週の旅行について作文を書きました。', // 31
+ '大丈夫です。ありがとうございます。', // 32
+ 'メールでは時間がかかりますから、電話をかけましょうか。', // 33
+ '明日、本番なんです。もう、準備が間に合いません。', // 34
+ 'そうですか。協力しますよ。', // 35
+ '助かります。ありがとうございます。', // 36
+ 'まず、自分でテーマを考えます。', // 37
+ 'そして、辞書で単語の読み方を調べます。', // 38
+ '最後に、たくさん練習します。', // 39
+];
 const player=$('#voice');
 function voiceBtn(id,key,label,content='',cls='speaker'){
  if(!clips[id])throw Error('没有对应的句子');
@@ -208,14 +234,13 @@ function detailProse(text){
 function detailExample(e){
  const id=clips.indexOf(e.text);
  const speaker=e.speaker?'<span class="speaker-name">'+escapeText(e.speaker)+'</span>':'';
- const audio=id<0?'':voiceBtn(id,'detail'+e.seq+'-','教材例句 '+escapeText(e.text));
+ const audio=voiceBtn(id,'detail'+e.seq+'-','教材例句 '+escapeText(e.text));
  return '<div class="detail-example" data-seq="'+e.seq+'">'+speaker+'<div class="detail-copy">'+
   '<p class="detail-ja" lang="ja">'+e.ruby.map(detailRuby).join('')+'</p>'+
   '<p class="detail-zh">'+escapeText(e.translation)+'</p></div>'+audio+'</div>';
 }
 function openDetail(opener,point){
  const p=lessonPoints.find(row=>row.seq===point);
- const audible=p.examples.filter(e=>clips.includes(e.text)).length;
  const content=p.body.map(b=>{
   if(b.type==='ex')return detailExample(p.examples.find(e=>e.seq===b.seq));
   const heading=/^（[１２３]）/.test(b.text);
@@ -229,7 +254,7 @@ function openDetail(opener,point){
   '<div class="detail-body" tabindex="0" role="region" aria-label="教材正文与例句">'+
   '<div class="detail-type">'+(p.section==='grammar'?'语法解释':'表达扩展')+'</div>'+
   '<h2 id="detail-title">'+escapeText(p.pattern)+'</h2>'+
-  '<p class="detail-count">'+p.examples.length+' 条例句 · '+audible+' 条可听，未配音的例句不显示喇叭</p>'+
+  '<p class="detail-count">'+p.examples.length+' 条例句 · 全部可听</p>'+
   '<div class="detail-paper">'+(p.formation?'<p class="formation">接续　'+escapeText(p.formation)+'</p>':'')+content+'</div></div>'+
   '<div class="detail-foot">'+btn('returnDetail',icon('left')+(mode?'返回记忆卡':'返回语法本'),mode?'primary':'mint')+'</div>';
  detail.hidden=false;
