@@ -4229,9 +4229,9 @@ body.game-on { overflow: hidden; }
 .pb-tool.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-deep); }
 .pb-stage {
   flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
-  overflow: hidden; position: relative; touch-action: pan-y;
+  overflow: hidden; position: relative; touch-action: pan-y pinch-zoom;
 }
-.pb-page { position: relative; display: inline-block; max-width: 100%; max-height: 100%; line-height: 0; }
+.pb-page { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
 .pb-page img {
   display: block; max-width: 100%; max-height: calc(100vh - 300px); width: auto; height: auto;
   border-radius: 12px; box-shadow: 0 16px 38px -28px rgba(36, 31, 25, .6); background: #fff;
@@ -4239,11 +4239,11 @@ body.game-on { overflow: hidden; }
 #pb-hots { position: absolute; inset: 0; pointer-events: none; }
 .pb-hot {
   position: absolute; padding: 0; border: 0; background: transparent; border-radius: 5px;
-  cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent;
+  pointer-events: none;
 }
-.pb-hot::before { content: ""; position: absolute; inset: -5px; }
+#pb-hots.show .pb-hot:not(.on) { background: rgba(184, 64, 44, .06); outline: 1px dashed rgba(184, 64, 44, .38); }
 .pb-hot.on { background: rgba(255, 205, 70, .34); box-shadow: 0 0 0 1px rgba(184, 64, 44, .38); }
-.pb-hots.show .pb-hot { background: rgba(184, 64, 44, .06); outline: 1px dashed rgba(184, 64, 44, .38); }
+#pb-hots .pb-hot:focus-visible { outline: 2px solid var(--accent); }
 .pb-pop {
   position: fixed; z-index: var(--z-pop); width: min(238px, calc(100vw - 20px));
   background: var(--surface); border: 1px solid var(--line-strong); border-radius: 13px;

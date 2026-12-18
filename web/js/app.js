@@ -13955,6 +13955,7 @@ function pbRenderPage() {
   const p = PB_PAGES[PB_PAGEIDX];
   if (!p) return;
   pbHidePop();
+  PB_SWIPE = null;
   $('pb-img').src = (PB_ZH && p.zh_image_url) ? p.zh_image_url : p.image_url;
   $('pb-img').alt = PB_BOOK ? PB_BOOK.title + ' 第 ' + p.page_no + ' 页' : '';
   $('pb-hots').innerHTML = (p.hotspots || []).map(h =>
@@ -14088,14 +14089,24 @@ function pbPlacePop(btn) {
   const pop = $('pb-pop');
   const r = btn.getBoundingClientRect();
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  const view = window.visualViewport;
+  const x = view?.offsetLeft || 0, y = view?.offsetTop || 0;
+  const width = view?.width || window.innerWidth, height = view?.height || window.innerHeight;
   let left = r.left + r.width / 2 - pw / 2;
-  left = Math.max(8, Math.min(window.innerWidth - pw - 8, left));
+  left = Math.max(x + 8, Math.min(x + width - pw - 8, left));
   let top = r.top - ph - 8;
-  if (top < 8) top = r.bottom + 8;
-  top = Math.max(8, Math.min(window.innerHeight - ph - 8, top));
+  if (top < y + 8) top = r.bottom + 8;
+  top = Math.max(y + 8, Math.min(y + height - ph - 8, top));
   pop.style.left = left + 'px';
   pop.style.top = top + 'px';
 }
+
+function pbRepositionPop() {
+  if (PB_POP_H) pbPlacePop($('pb-hots').querySelector('.pb-hot.on'));
+}
+window.addEventListener('resize', pbRepositionPop);
+window.visualViewport?.addEventListener('scroll', pbRepositionPop);
+window.visualViewport?.addEventListener('resize', pbRepositionPop);
 
 function pbHidePop() {
   $('pb-pop').hidden = true;
@@ -14159,6 +14170,7 @@ function pbToggleStory() {
 }
 
 function pbLeaveReader() {
+  PB_SWIPE = null;
   pbSaveProgress();
   pbHidePop();
   pbStopStory();
@@ -14183,25 +14195,65 @@ $('pb-search').addEventListener('input', e => {
   pbRenderShelf();
 });
 $('pb-more').onclick = () => { PB_LIMIT += 60; pbRenderShelf(); };
+// 用原图的实时边界换算相对坐标。框内距离为 0，框外按 CSS 像素算到最近边的距离。
+function pbHitTest(hotspots, rect, clientX, clientY, tolerance) {
+  if (!rect.width || !rect.height) return null;
+  const x = (clientX - rect.left) / rect.width;
+  const y = (clientY - rect.top) / rect.height;
+  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+
+  let best = null, bestDist = tolerance ** 2, bestArea = Infinity, bestCenter = Infinity;
+  for (const h of hotspots) {
+    const dx = Math.max(h.x - x, 0, x - (h.x + h.w)) * rect.width;
+    const dy = Math.max(h.y - y, 0, y - (h.y + h.h)) * rect.height;
+    const dist = dx * dx + dy * dy;
+    if (dist > bestDist) continue;
+    // 真框相交时优先小框。框外等距或框内同面积时比中心，完全相同按固定 ID。
+    const area = dist === 0 ? h.w * h.h : 0;
+    const center = ((x - h.x - h.w / 2) * rect.width) ** 2 +
+      ((y - h.y - h.h / 2) * rect.height) ** 2;
+    if (dist === bestDist && best) {
+      if (area > bestArea || (area === bestArea && center > bestCenter)) continue;
+      if (area === bestArea && center === bestCenter && h.id >= best.id) continue;
+    }
+    best = h;
+    bestDist = dist;
+    bestArea = area;
+    bestCenter = center;
+  }
+  return best;
+}
+
+// 保留原生按钮的键盘和辅助技术激活。指针只在舞台的 pointerup 处理一次。
 $('pb-hots').addEventListener('click', e => {
   const b = e.target.closest('.pb-hot');
-  if (!b || !PB_PAGES[PB_PAGEIDX]) return;
-  e.stopPropagation();
-  const h = (PB_PAGES[PB_PAGEIDX].hotspots || []).find(x => x.id === b.dataset.id);
+  if (!b || e.detail !== 0) return;
+  const h = PB_PAGES[PB_PAGEIDX]?.hotspots?.find(x => x.id === b.dataset.id);
   if (h) pbShowPop(h, b);
 });
+$('pb-img').draggable = false;
 $('pb-stage').addEventListener('pointerdown', e => {
-  if (e.target.closest('.pb-hot') || e.target.closest('#pb-pop')) return;
-  PB_SWIPE = { x: e.clientX, y: e.clientY };
+  if (!e.isPrimary || e.button !== 0) { PB_SWIPE = null; return; }
+  PB_SWIPE = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  e.currentTarget.setPointerCapture(e.pointerId);
+});
+$('pb-stage').addEventListener('pointermove', e => {
+  if (PB_SWIPE?.id !== e.pointerId) return;
+  if (Math.abs(e.clientX - PB_SWIPE.x) >= 8 || Math.abs(e.clientY - PB_SWIPE.y) >= 8) PB_SWIPE.moved = true;
 });
 $('pb-stage').addEventListener('pointerup', e => {
-  if (!PB_SWIPE) return;
-  const dx = e.clientX - PB_SWIPE.x, dy = e.clientY - PB_SWIPE.y;
+  if (PB_SWIPE?.id !== e.pointerId) return;
+  const { x, y, moved } = PB_SWIPE;
+  const dx = e.clientX - x, dy = e.clientY - y;
   PB_SWIPE = null;
   if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.2) {
     dx < 0 ? pbNext() : pbPrev();
-  } else if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
-    pbHidePop();
+  } else if (!moved && Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+    const hotspots = PB_PAGES[PB_PAGEIDX]?.hotspots || [];
+    const h = pbHitTest(hotspots, $('pb-img').getBoundingClientRect(),
+      e.clientX, e.clientY, e.pointerType === 'mouse' ? 3 : 5);
+    if (h) pbShowPop(h, $('pb-hots').querySelector('[data-id="' + CSS.escape(h.id) + '"]'));
+    else if (PB_POP_H) pbHidePop();
   }
 });
 $('pb-stage').addEventListener('pointercancel', () => { PB_SWIPE = null; });
@@ -14239,7 +14291,7 @@ $('pb-hint').onclick = pbToggleHint;
 $('pb-zh').onclick = pbToggleZh;
 document.addEventListener('pointerdown', e => {
   if (CUR_SCREEN !== 'pb-reader' || $('pb-pop').hidden) return;
-  if (e.target.closest('#pb-pop') || e.target.closest('.pb-hot')) return;
+  if (e.target.closest('#pb-pop, #pb-stage')) return;
   pbHidePop();
 }, true);
 addEventListener('keydown', e => {
@@ -14247,7 +14299,7 @@ addEventListener('keydown', e => {
   if (CUR_SCREEN !== 'pb-reader') return;
   if (e.key === 'ArrowLeft') { e.preventDefault(); pbPrev(); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); pbNext(); }
-  else if (e.code === 'Space') { e.preventDefault(); pbToggleStory(); }
+  else if (e.code === 'Space' && !e.target.closest?.('.pb-hot')) { e.preventDefault(); pbToggleStory(); }
 });
 
 // 页面只注册自身拥有的资源和恢复参数。共享浮层与短音频在统一的离开钩子中回收。
