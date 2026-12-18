@@ -152,7 +152,7 @@ const GrammarCards = (() => {
       if (!cards.length) return;
       const bar = document.createElement('div');
       bar.className = 'gc-today';
-      bar.innerHTML = art(-1) + '<div><b>语法记忆 ' + cards.length + ' 张</b><small></small></div><button type="button"></button>';
+      bar.innerHTML = art(-1) + '<div><b>今日语法记忆 · ' + cards.length + ' 张</b><small></small></div><button type="button"></button>';
       bar.querySelector('button').onclick = e => open(e.currentTarget);
       detail().querySelector('.gra-head').after(bar);
       for (const c of cards) {
