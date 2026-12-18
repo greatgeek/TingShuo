@@ -2607,13 +2607,17 @@ body.rec-playing #sc-recite-play { padding-bottom: var(--rec-player-clearance); 
   flex: 1; min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.5;
   line-break: strict; overflow-wrap: anywhere; text-wrap: balance;
 }
-.gra-nowrap { white-space: nowrap; }
+.gra-pattern:has(.gra-nowrap) { text-wrap: wrap; }
+.gra-pattern .gra-nowrap {
+  display: inline-block; max-width: 100%; vertical-align: top; white-space: normal; text-wrap: balance;
+}
 .gra-chev { flex: none; color: var(--ink3); font-size: 11px; transition: transform var(--motion-quick) var(--motion-out); }
 .gra-point.open .gra-chev { transform: rotate(180deg); }
 .gra-point-body { padding: 0 16px 16px; border-top: 1px dashed var(--line); }
 .gra-clip-btn.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .gra-clips { margin-top: 10px; }
 .gra-formation {
+  white-space: pre-line;
   margin: 10px 0 4px; padding: 8px 10px; border-radius: var(--r-sm);
   background: var(--surface-2); font-size: 13px; color: var(--ink2); line-height: 1.7;
 }
@@ -2627,6 +2631,16 @@ body.rec-playing #sc-recite-play { padding-bottom: var(--rec-player-clearance); 
 .gra-table th, .gra-table td { padding: 7px 9px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 .gra-table th { background: var(--surface-2); color: var(--ink2); font-weight: 700; white-space: nowrap; }
 .gra-table td { color: var(--ink); }
+@media (max-width: 540px) {
+  .gra-point[data-pid="gp-cjs-L07-08"] .gra-table:has(th:nth-child(4)) :is(th, td):first-child {
+    position: sticky; left: 0; background: var(--surface-2); box-shadow: 1px 0 var(--line);
+  }
+  .gra-point:is([data-pid="gp-cjs-L07-08"], [data-pid="gp-cjs-L08-06"], [data-pid="gp-cjs-L09-08"]) .gra-tablewrap:has(th:nth-child(4)) {
+    .gra-table { min-width: 500px; }
+    .gra-tabletitle { position: sticky; left: 0; }
+    .gra-tabletitle::after { content: "↔ 左右滑动查看全表"; margin-left: 8px; color: var(--accent-deep); }
+  }
+}
 .gra-exs { margin-top: 12px; border-top: 1px solid var(--line); }
 .gra-ex { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .gra-ex-main { flex: 1; min-width: 0; }
