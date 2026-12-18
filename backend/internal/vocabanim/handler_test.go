@@ -2,6 +2,8 @@ package vocabanim
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,7 +65,7 @@ func TestDaily(t *testing.T) {
 	}
 }
 
-// 对仓库随附的前两集再做一次跨文件检查，避免更新清单后播放器指向不存在的片段。
+// 对仓库随附的第16课全部六集再做一次跨文件检查，避免更新清单后播放器指向不存在的片段。
 func TestLesson16Bundle(t *testing.T) {
 	root := "../../../web/vocab-animation"
 	raw, err := os.ReadFile(filepath.Join(root, "index.json"))
@@ -78,14 +80,18 @@ func TestLesson16Bundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var m struct {
+		Version  int
 		Episodes []struct {
+			Lesson                   int `json:"lesson_no"`
+			Number                   int `json:"episode_no"`
 			ID, Video, Poster, Cover string
 			Words                    []struct {
-				Role, Poster, Audio string
-				Story               string  `json:"story_clip"`
-				Test                string  `json:"test_clip"`
-				Start               float64 `json:"clip_start"`
-				End                 float64 `json:"clip_end"`
+				Key, Surface, Reading, Role, Poster, Audio string
+				Source                                     string  `json:"source_lesson"`
+				Story                                      string  `json:"story_clip"`
+				Test                                       string  `json:"test_clip"`
+				Start                                      float64 `json:"clip_start"`
+				End                                        float64 `json:"clip_end"`
 			}
 			Cues []struct {
 				Start, End float64
@@ -106,14 +112,21 @@ func TestLesson16Bundle(t *testing.T) {
 			t.Fatalf("missing asset %s", name)
 		}
 	}
-	found := 0
-	for _, a := range m.Episodes {
-		if a.ID != "l16-ep01" && a.ID != "l16-ep02" {
-			continue
+	if m.Version != 1 || len(m.Episodes) != 6 || len(eps) != 6 {
+		t.Fatalf("unexpected lesson 16 bundle: version %d, %d episodes", m.Version, len(m.Episodes))
+	}
+	expected := map[string]string{
+		"サークル": "サークル", "ウェブサイト": "ウェブサイト", "申し込み": "もうしこみ", "当選": "とうせん", "花見": "はなみ", "仲間": "なかま",
+		"たち": "たち", "講演会": "こうえんかい", "参加": "さんか", "届く": "とどく", "始まる": "はじまる", "出発": "しゅっぱつ",
+		"ところで": "ところで", "家": "うち", "何冊": "なんさつ", "サイン": "サイン", "歩く": "あるく", "相談": "そうだん",
+	}
+	keys := map[string]bool{}
+	for i, a := range m.Episodes {
+		if a.Lesson != 16 || a.Number != i+1 || a.ID != fmt.Sprintf("l16-ep%02d", i+1) {
+			t.Fatalf("episode %d out of order: %s", i+1, a.ID)
 		}
-		found++
 		length := eps[a.ID].Duration
-		if length < 60 || length > 90 || len(a.Words) != 5 {
+		if length != 66.4 || len(a.Words) != 5 {
 			t.Fatal(a.ID)
 		}
 		check(a.Video)
@@ -121,9 +134,21 @@ func TestLesson16Bundle(t *testing.T) {
 		check(a.Cover)
 		roles := map[string]int{}
 		var end float64
-		for _, w := range a.Words {
+		seen := map[string]bool{}
+		for j, w := range a.Words {
+			if w.Surface == "" || seen[w.Surface] || keys[w.Key] || !strings.HasPrefix(w.Key, a.ID+"-") {
+				t.Fatalf("%s: duplicate or invalid word %s (%s)", a.ID, w.Surface, w.Key)
+			}
+			seen[w.Surface], keys[w.Key] = true, true
+			if w.Role == "new" {
+				if reading, ok := expected[w.Surface]; !ok || reading != w.Reading || w.Source != "第16课" {
+					t.Fatalf("%s: duplicate or invalid new word %s (%s)", a.ID, w.Surface, w.Reading)
+				}
+				delete(expected, w.Surface)
+			}
+
 			roles[w.Role]++
-			if w.Start < end || w.End > length || w.End-w.Start < 8 || w.End-w.Start > 15 || w.Story == w.Test {
+			if w.Start < end || w.End > length || math.Abs(w.Start-(3.2+12*float64(j))) > 1e-6 || math.Abs(w.End-w.Start-12) > 1e-6 || w.Story == w.Test {
 				t.Fatal(w)
 			}
 			end = w.End
@@ -132,11 +157,16 @@ func TestLesson16Bundle(t *testing.T) {
 			check(w.Audio)
 			check(w.Poster)
 		}
-		if roles["new"] != 3 || roles["review"] != 2 || len(a.Cues) == 0 {
+		if roles["new"] != 3 || roles["review"] != 2 || len(a.Cues) != 20 {
 			t.Fatal(a.ID)
 		}
 		end = 0
-		for _, c := range a.Cues {
+		for j, c := range a.Cues {
+			w := a.Words[j/4]
+			if c.Start < w.Start || c.End > w.End || c.JP == "" || ((j%4 == 1 || j%4 == 2) && c.JP != w.Surface) || (j%4 == 3 && c.JP != a.Cues[j-3].JP) {
+				t.Fatalf("%s: unexpected cue %d: %s", a.ID, j, c.JP)
+			}
+
 			var jp string
 			for _, tok := range c.Tokens {
 				jp += tok.S
@@ -147,7 +177,7 @@ func TestLesson16Bundle(t *testing.T) {
 			end = c.End
 		}
 	}
-	if found != 2 {
-		t.Fatal("missing episode")
+	if len(expected) != 0 {
+		t.Fatalf("missing new words: %v", expected)
 	}
 }
