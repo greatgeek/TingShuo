@@ -48,6 +48,7 @@ let RV_POOL = new Set(); // 已在复习池的句子 ID（含已掌握）
 // home 为根；create/learn/review/library/wordstudy/notebook 为一级；
 // gen 是中转页（生成中），其上一级 = 进入它时的来源页（create 或 learn）。
 const NAV_PARENT = {
+  'vocab-anim': 'home', 'va-player': 'vocab-anim',
   home: null, login: null,
   create: 'home', learn: 'home', review: 'home',
   library: 'home', wordstudy: 'home', notebook: 'home', nbres: 'home',
@@ -82,7 +83,7 @@ function registerScreen(name, replace = false) {
 // 列表等页面只在回退时复位。语法同屏切换和课文播放器仍使用各自的定位逻辑。
 const reloadView = performance.getEntriesByType('navigation')[0]?.type === 'reload' ? history.state : null;
 addEventListener('pagehide', () => { if (histOwn()) screens.save(CUR_SCREEN); });
-const SCROLL_SCREENS = new Set(['home', 'library', 'learn', 'notebook', 'nbres', 'recite',
+const SCROLL_SCREENS = new Set(['vocab-anim', 'va-player', 'home', 'library', 'learn', 'notebook', 'nbres', 'recite',
   'recite-play', 'grammar', 'picturebook', 'study', 'game', 'dict', 'knowledge']);
 let scrollRequest = 0;
 for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
@@ -1345,6 +1346,7 @@ async function loadHome() {
   if (CUR_SCREEN !== 'home') go('home');
   hideErr('home-err');
   checkActiveTask(); // 首页显示进行中/已完成的生成任务（可点入）
+  window.VocabAnim?.loadHomeCard?.();
   loadReviewCount(); // 首页显示到期复习数量（不阻塞主流程）
   loadWordStudyStatus(); // 首页背词卡片状态（不阻塞主流程）
   loadLibCount();    // 首页显示生词库数量（不阻塞主流程）
@@ -7868,7 +7870,7 @@ function recRenderList() {
       <div class="rec-stat"><span>背诵</span><div class="track"><i class="recited" style="width:${pctR}%"></i></div><span>${it.recited_count}/${it.line_count}</span></div>
       <div class="rec-stat"><span>听写</span><div class="track"><i class="dict" style="width:${pctD}%"></i></div><span>${it.dict_count}/${it.line_count}</span></div>
       <div class="lib-meta" style="margin-top:6px">训练：听懂 ${it.listen_mastered || 0}/${it.line_count} · 背出 ${it.recite_mastered || 0}/${it.line_count}</div>
-    </button>`;
+    </button>${Number(it.lesson_no) === 16 ? '<button class="va-lesson" type="button">本课小剧场 · 2集 ›</button>' : ''}`;
   }).join('');
   $('rec-list-hint').textContent = '进度按行记在账号里，换设备登录也会同步。';
 }
@@ -10198,6 +10200,7 @@ async function podWatch(jobId) {
 // 计时口径：只在前台学习屏（页面可见 + 窗口聚焦），且 2 分钟内有交互或有媒体在播。
 // 每 20 秒发一次心跳，服务端按距上次计分的间隔累加（多设备并集去重）。
 const ST_FEATURE_LABEL = {
+  'va-player': '单词小剧场',
   learn: '课程学习', review: '句子复习', library: '生词库', wordstudy: '背词',
   aiask: '问AI', notebook: '生词本', grammar: '语法本', quiz: '语法测验',
   recite: '课文本', 'recite-play': '课文练习', nbres: '生词本资源', game: '训练场',

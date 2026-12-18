@@ -39,6 +39,7 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/tts"
 	"github.com/greatgeek/TingShuo/backend/internal/user"
 	"github.com/greatgeek/TingShuo/backend/internal/videobook"
+	"github.com/greatgeek/TingShuo/backend/internal/vocabanim"
 	"github.com/greatgeek/TingShuo/backend/internal/word"
 	"github.com/greatgeek/TingShuo/backend/internal/wordassoc"
 	"github.com/greatgeek/TingShuo/backend/internal/wordclip"
@@ -197,6 +198,12 @@ func run() error {
 			sec.Get("/words/{id}/clips", clipH.Clips)
 			sec.Post("/words/{id}/clips", clipH.Enqueue)
 			sec.Post("/words/clips/backfill", clipH.Backfill)
+
+			vaH := vocabanim.NewHandler(pool)
+			sec.Get("/vocab-animation/overview", vaH.Overview)
+			sec.Get("/vocab-animation/due", vaH.Due)
+			sec.Post("/vocab-animation/recall", vaH.Recall)
+			sec.Post("/vocab-animation/progress", vaH.Progress)
 
 			wsH := wordstudy.NewHandler(pool, azureTTS, store)
 			sec.Get("/game/dirs", gameH.Dirs)

@@ -32,7 +32,8 @@ const (
 )
 
 var featureSet = map[string]bool{
-	"learn": true, "review": true, "library": true, "wordstudy": true,
+	"va-player": true,
+	"learn":     true, "review": true, "library": true, "wordstudy": true,
 	"aiask": true, "notebook": true, "grammar": true, "quiz": true,
 	"recite": true, "recite-play": true, "nbres": true, "pb-reader": true,
 	"game": true, "listen-play": true, "train": true, "videobook": true,

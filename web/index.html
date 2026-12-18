@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/grammar-cards.css">
+<link rel="stylesheet" href="css/vocab-anim.css">
 <link rel="stylesheet" href="css/l16pod.css">
 </head>
 <body>
@@ -111,6 +112,7 @@
       <button type="button" class="btn ghost" data-shortcut="pb">点读绘本</button>
     </nav>
 
+    <div id="home-va-card" class="va" hidden></div>
     <div class="card review-card" id="review-card" style="display:none">
       <h2>复习</h2>
       <p class="hint" id="review-desc">有句子需要复习</p>
@@ -692,6 +694,8 @@
   </section>
 
   <!-- 课文本列表 -->
+  <section class="screen va" id="sc-vocab-anim"></section>
+  <section class="screen va" id="sc-va-player"></section>
   <section class="screen" id="sc-recite">
     <div class="card">
       <h2>课文本</h2>
@@ -1195,6 +1199,7 @@
 <script src="js/l16pod.js"></script>
 <script src="js/grammar-cards.js"></script>
 <script src="js/app.js"></script>
+<script src="js/vocab-anim.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>
