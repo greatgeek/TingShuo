@@ -48,7 +48,14 @@ const GrammarCards = (() => {
     }
     return deck.cards.filter(c => {
       const ids = [c.prompt, c.extra?.line, ...(c.compare || []).map(pair => pair[0])];
-      for (const s of c.sentences) ids.push(s.id, s.review.line);
+      for (const s of c.sentences) {
+        ids.push(s.id, s.review.line);
+        for (const q of [s.review, s.repeat]) {
+          for (const option of q?.options || []) {
+            if (Object.hasOwn(deck.lines, option)) ids.push(option);
+          }
+        }
+      }
       if (c.extra) ids.push('carry');
       return point(c.point) && ids.every(id => !id || lines[id]);
     });
@@ -145,7 +152,7 @@ const GrammarCards = (() => {
       if (!cards.length) return;
       const bar = document.createElement('div');
       bar.className = 'gc-today';
-      bar.innerHTML = art(-1) + '<div><b>今日语法记忆</b><small></small></div><button type="button"></button>';
+      bar.innerHTML = art(-1) + '<div><b>语法记忆 ' + cards.length + ' 张</b><small></small></div><button type="button"></button>';
       bar.querySelector('button').onclick = e => open(e.currentTarget);
       detail().querySelector('.gra-head').after(bar);
       for (const c of cards) {
@@ -511,6 +518,12 @@ const GrammarCards = (() => {
    '<g transform="translate(104 15) rotate(7 30 45)"><rect width="59" height="94" rx="9" fill="#345669"/><rect x="4" y="4" width="51" height="85" rx="6" fill="#f2fff6"/><path d="M22 8h14M13 61h32m-32 7h20M22 85h14"/><circle cx="29" cy="35" r="17" fill="#a0d2b6"/><path d="M20 34l7 7 11-12" stroke-width="3"/></g><path d="M200 45q-5-6 0-13m10 12q-4-5 1-13" stroke="#af9b7c"/><path d="M178 60h46q15 0 11 13-3 8-14 7" fill="#fffef8"/><path d="M178 59h45v15q0 15-23 15t-22-15z" fill="#e88d65"/><ellipse cx="200" cy="59" rx="22" ry="5" fill="#fffdf8"/><path d="M186 59h28" stroke="#995233" stroke-width="3"/><rect x="164" y="89" width="79" height="10" rx="4" fill="#fffdf6"/><rect x="160" y="99" width="87" height="10" rx="4" fill="#76a58e"/>',
    '<path d="M152 44V24q0-6 6-6h13q6 0 6 6v20" fill="none" stroke-width="4"/><rect x="136" y="98" width="10" height="11" rx="4" fill="#345669"/><rect x="182" y="98" width="10" height="11" rx="4" fill="#345669"/><rect x="123" y="36" width="82" height="66" rx="11" fill="#79b9a0"/><path d="M136 37v64m55-64v64M124 60h80" stroke="#3c716b"/><rect x="145" y="54" width="12" height="13" rx="3" fill="#ffdc97"/><path d="m183 37 9 18" stroke="#345669"/><g transform="translate(195 62) rotate(-22)"><rect x="-9" y="-10" width="18" height="23" rx="3" fill="#fffdf8"/><path d="M-4 3h8m-8 4h6" stroke="#dc7251"/></g>'
    ];
+   // Textbook scenes 4–8: book, mail, laptop, question, writing sequence.
+   scenes[4] = '<path d="M96 36h134v67H96z" fill="#69ad99"/><path d="M163 38Q136 21 102 29v65q34-8 61 7 27-15 61-7V29q-34-8-61 9Z" fill="#fffdf6"/><path d="M163 38v63M114 45l35 5m-35 9 35 5m-35 9 21 3m42-26 35-5m-35 19 35-5m-35 19 24-4" stroke="#91a9a0"/><path d="M187 31v29l7-7 7 5V29" fill="#e08762"/>';
+   scenes[5] = '<rect x="107" y="44" width="112" height="62" rx="6" fill="#efbd77"/><g transform="translate(163 44)">'+paper+'</g><path d="m108 47 55 37 55-37v54H108Z" fill="#ffdb95"/><path d="m110 103 39-28m67 28-39-28"/><circle cx="212" cy="42" r="19" fill="#489789"/><path d="M202 42h20l-8-8m8 8-8 8" stroke="#fff" stroke-width="3"/>';
+   scenes[6] = '<rect x="105" y="24" width="120" height="73" rx="6" fill="#345669"/><rect x="111" y="30" width="108" height="60" rx="2" fill="#dff3e9"/><path d="M112 88l35-34 23 23 14-14 34 25" fill="#79b9a0" stroke="none"/><circle cx="190" cy="47" r="10" fill="#f5c377" stroke="none"/><path d="M92 97h146q-2 10-12 10H104q-10 0-12-10Z" fill="#fffdf6"/><path d="M151 101h28"/>';
+   scenes[7] = '<path d="M134 101l10-23m53 23-10-23" stroke-width="5"/><rect x="98" y="28" width="132" height="60" rx="4" fill="#508c7d"/><path d="M113 43h44m-44 12h32m-32 12h38" stroke="#fffdf6"/><rect x="162" y="81" width="22" height="6" fill="#efbd77"/><path d="M191 14h31q15 0 15 14v18q0 14-15 14h-17l-14 11 2-11q-16 0-16-14V28q0-14 14-14Z" fill="#fffdf6"/><path d="M199 31a8 8 0 1 1 12 7q-4 2-4 6m0 6v1" stroke="#cf6243" stroke-width="4"/>';
+   scenes[8] = '<g transform="translate(111 67)">'+paper+'</g><path d="M142 67h24l-8-8m8 8-8 8" stroke-width="3"/><g transform="translate(198 67)">'+paper+'</g><g transform="translate(203 81) rotate(-55)"><path d="M0 0l12-5h56V5H12Z" fill="#f5c377"/><path d="M12-5V5"/><rect x="60" y="-5" width="9" height="10" rx="2" fill="#dc8058"/></g>';
    const cover='<g transform="translate(38 36) rotate(-15)"><rect x="-28" y="-27" width="45" height="53" rx="5" fill="#65aa96"/></g><g transform="translate(46 37) rotate(11)">'+paper+'</g><circle cx="63" cy="55" r="12" fill="#14786d" stroke="none"/><path d="m58 55 4 4 6-8" stroke="#fff" stroke-width="2.5"/>';
    return '<svg class="gc-art" aria-hidden="true" viewBox="'+(mini?'0 0 80 74':'0 0 320 126')+'" stroke="#365465" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none">'+(mini?cover:common+scenes[which])+'</svg>'
   }
