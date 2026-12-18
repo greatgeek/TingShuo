@@ -1,0 +1,319 @@
+{
+  "version": 1,
+  "book": "初级上",
+  "lesson": 15,
+  "audioBase": "grammar-l15-demo/audio/",
+  "cards": [
+    {
+      "id": "offer",
+      "title": "主动帮忙",
+      "point": "gp-cjs-L15-06",
+      "art": 0,
+      "scene": "同学手里一大摞资料，你想搭把手。",
+      "ask": "你走过去，怎么问一句「要我帮忙吗」？",
+      "tip": "把「ます」换成「ましょうか」，问问对方的意愿。",
+      "why": "这里用「ましょうか」征求同意，主动提出由自己帮忙。",
+      "extra": {
+        "line": "bag",
+        "art": 3,
+        "scene": "同学还拎着行李。怎么提出帮他拿？"
+      },
+      "sentences": [
+        {
+          "id": "help",
+          "review": {
+            "line": "files",
+            "source": "第 6 点测验",
+            "questionId": "gq_38d2a7b4fafd4df703bb",
+            "scene": "办公室门口还有一摞文件。你想帮忙搬进去，怎么开口？",
+            "options": [
+              "ファイルを運びましょう。",
+              "files"
+            ],
+            "answer": 1,
+            "tip": "「運びます」是搬运。试着换掉「ます」。",
+            "why": "要问对方是否同意你来搬，用「ましょうか」。"
+          },
+          "repeat": {
+            "source": "第 6 点 · 主动帮忙",
+            "scene": "同学抱着资料腾不开手，你想主动帮忙。",
+            "options": [
+              "help",
+              "手伝ってください。"
+            ],
+            "answer": 0,
+            "why": "你是主动提供帮助的人，用「ましょうか」征求同意。"
+          }
+        }
+      ]
+    },
+    {
+      "id": "reply",
+      "title": "别人想帮你",
+      "point": "gp-cjs-L15-07",
+      "art": 1,
+      "scene": "这回抱着资料的是你，同学伸手想接。",
+      "prompt": "proposal",
+      "tip": "接受就拜托对方，婉拒就说自己没问题。",
+      "why": "在这里，「大丈夫です」表示自己能行。",
+      "sentences": [
+        {
+          "id": "accept",
+          "ask": "你想让同学接过去，怎么回答？",
+          "label": "接受 · 递过去",
+          "review": {
+            "source": "第 7 点测验 · 改换条件",
+            "scene": "资料实在太多，你正需要老师帮忙。这次怎么接受？",
+            "options": [
+              "decline",
+              "accept"
+            ],
+            "answer": 1,
+            "why": "想让对方帮忙，就用「お願いします」。"
+          }
+        },
+        {
+          "id": "decline",
+          "ask": "如果自己拿得动，怎么婉拒并道谢？",
+          "label": "婉拒 · 自己拿稳",
+          "review": {
+            "source": "第 7 点测验",
+            "questionId": "gq_05a05b67f719bce9122a",
+            "scene": "老师要帮你整理资料，你自己能行。怎么婉拒？",
+            "options": [
+              "decline",
+              "accept"
+            ],
+            "answer": 0,
+            "why": "先说自己能行，再感谢老师。"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool",
+      "title": "用手机学外语",
+      "point": "gp-cjs-L15-02",
+      "art": 2,
+      "scene": "你拿起手机学外语，旁边有人在看小说。",
+      "ask": "「用手机学外语」怎么说？",
+      "tip": "手机是工具，外语是学习的内容。",
+      "why": "「で」前面是用的工具，「を」前面是学的内容。",
+      "compare": [
+        [
+          "cafe",
+          "在哪儿 · 场所"
+        ],
+        [
+          "ill",
+          "为什么 · 原因"
+        ]
+      ],
+      "sentences": [
+        {
+          "id": "phone",
+          "review": {
+            "line": "web",
+            "source": "第 2 点 · 例句 5",
+            "scene": "刚听到的「で」表示什么？",
+            "options": [
+              "地点",
+              "手段",
+              "原因"
+            ],
+            "answer": 1,
+            "tip": "想一想，你是借助什么查资料的？",
+            "why": "这里用「で」表示查资料的手段。"
+          },
+          "repeat": {
+            "source": "第 2 点 · 工具",
+            "scene": "你用手机学外语。「スマホ」后面用哪个助词提示工具？",
+            "options": [
+              "を",
+              "で"
+            ],
+            "answer": 1,
+            "why": "工具后面接「で」，学习的内容后面接「を」。"
+          }
+        }
+      ]
+    }
+  ],
+  "lines": {
+    "help": {
+      "seq": 1,
+      "mask": [
+        [
+          3,
+          5
+        ]
+      ],
+      "point": "gp-cjs-L15-06",
+      "fingerprint": "2ad29d31"
+    },
+    "bag": {
+      "seq": 3,
+      "mask": [
+        [
+          3,
+          7
+        ]
+      ],
+      "point": "gp-cjs-L15-06",
+      "fingerprint": "c9faa2b1"
+    },
+    "proposal": {
+      "seq": 1,
+      "point": "gp-cjs-L15-07",
+      "fingerprint": "a7df66c0"
+    },
+    "accept": {
+      "seq": 4,
+      "mask": [
+        [
+          6,
+          6
+        ]
+      ],
+      "point": "gp-cjs-L15-07",
+      "fingerprint": "a05ab1ea"
+    },
+    "decline": {
+      "seq": 6,
+      "mask": [
+        [
+          2,
+          5
+        ]
+      ],
+      "point": "gp-cjs-L15-07",
+      "fingerprint": "27e1fb7e"
+    },
+    "phone": {
+      "seq": 4,
+      "mask": [
+        [
+          3,
+          1
+        ],
+        [
+          7,
+          1
+        ]
+      ],
+      "point": "gp-cjs-L15-02",
+      "fingerprint": "17f3baac"
+    },
+    "web": {
+      "seq": 5,
+      "mask": [
+        [
+          7,
+          1
+        ]
+      ],
+      "point": "gp-cjs-L15-02",
+      "fingerprint": "cb2fe12e"
+    },
+    "cafe": {
+      "seq": 2,
+      "point": "gp-cjs-L15-02",
+      "fingerprint": "38359934"
+    },
+    "ill": {
+      "seq": 8,
+      "point": "gp-cjs-L15-02",
+      "fingerprint": "03a12009"
+    },
+    "files": {
+      "ruby_tokens": [
+        [
+          "ファイル",
+          ""
+        ],
+        [
+          "を",
+          ""
+        ],
+        [
+          "運びましょう",
+          "はこびましょう"
+        ],
+        [
+          "か",
+          ""
+        ],
+        [
+          "。",
+          ""
+        ]
+      ],
+      "translation": "我来搬文件好吗？",
+      "mask": [
+        [
+          5,
+          7
+        ]
+      ],
+      "text": "ファイルを運びましょうか。",
+      "fingerprint": "601f7292"
+    },
+    "carry": {
+      "ruby_tokens": [
+        [
+          "運びます",
+          "はこびます"
+        ],
+        [
+          "。",
+          ""
+        ]
+      ],
+      "translation": "搬运",
+      "text": "運びます。",
+      "fingerprint": "733dc984"
+    }
+  },
+  "audio": {
+    "2ad29d31": 0,
+    "a05ab1ea": 1,
+    "27e1fb7e": 2,
+    "17f3baac": 3,
+    "c9faa2b1": 4,
+    "601f7292": 5,
+    "a7df66c0": 6,
+    "38359934": 7,
+    "03a12009": 8,
+    "cb2fe12e": 9,
+    "561a58c2": 10,
+    "f304fe7b": 11,
+    "83a86f17": 12,
+    "d2bc4794": 13,
+    "b794ddc2": 14,
+    "733dc984": 15,
+    "70d8b7b0": 16,
+    "a855825b": 17,
+    "1682f3cc": 18,
+    "09b148e9": 19,
+    "95b888f5": 20,
+    "4e9c80d4": 21,
+    "730983fe": 22,
+    "d35958f9": 23,
+    "4fc0100b": 24,
+    "430b613a": 25,
+    "0460d50c": 26,
+    "35aadad5": 27,
+    "c840924a": 28,
+    "bd1d744f": 29,
+    "5fd08d6e": 30,
+    "300aafa6": 31,
+    "46b1e682": 32,
+    "fa9c1aab": 33,
+    "fcff7ed4": 34,
+    "17499f4e": 35,
+    "21a7d086": 36,
+    "49de8d9b": 37,
+    "70576b56": 38,
+    "84b6220d": 39
+  }
+}

@@ -2863,16 +2863,19 @@ function wsStopAudio() {
   clipStopAll();
 }
 
-async function playWordAudio(btn, load, { prefix, cacheKey, retry, tag, alt } = {}) {
+async function playWordAudio(btn, load, { prefix, cacheKey, retry, tag, alt, audible } = {}) {
   wsStopAudio();
   const signal = audioCoordinator.begin();
   markBtnBusy(btn);
   if (btn) btn._play = signal;
   try {
-    await audioCoordinator.play(signal, load, {
+    return await audioCoordinator.play(signal, load, {
       start: playUnlock, alt,
       ready(a) {
         WS_AUDIO = a;
+        if (audible) a.addEventListener('timeupdate', () => {
+          if (!signal.aborted && !a.muted && a.currentTime > 0) audible();
+        });
         if (retry) setTimeout(() => {
           if (!signal.aborted && WS_AUDIO === a && !a.paused && a.currentTime < 0.05) {
             wsStopAudio();
@@ -5171,11 +5174,11 @@ function rubySpoken(text, ruby) {
 
 // sayAudio 任意文本发音：/audio/say（服务端 text_audio 缓存）+ 本地 IndexedDB 二级缓存
 // ruby 传入时按注音合成，纠 Azure 多音字误读（如 町→ちょう）；缓存键带读音避免命中旧误读音频
-function sayAudio(text, btn, retry, ruby) {
+function sayAudio(text, btn, retry, ruby, audible) {
   const spoken = rubySpoken(text, ruby);
   return playWordAudio(btn, signal => sayBlobURL(text, undefined, ruby, signal), {
-    prefix: '点播失败：', tag: '句', cacheKey: 'say:' + text + (spoken ? '|rb2:' + spoken : ''),
-    retry: !retry && (() => sayAudio(text, btn, true, ruby)),
+    prefix: '点播失败：', tag: '句', audible, cacheKey: 'say:' + text + (spoken ? '|rb2:' + spoken : ''),
+    retry: !retry && (() => sayAudio(text, btn, true, ruby, audible)),
   });
 }
 
@@ -6002,6 +6005,7 @@ async function goGrammar(restoring) {
 }
 
 function showGraList() {
+  GrammarCards.clear();
   wsStopAudio();
   requests.cancel('grammar');
   GRAM = null;
@@ -6035,6 +6039,7 @@ function renderGraList() {
       </div>
     </div>`;
   }).join('');
+  GrammarCards.list(GRAM_BOOK);
 }
 
 // graExampleText / graPointText / graLessonText 把一课语法拼成纯文本：
@@ -6114,6 +6119,7 @@ async function copyGraLesson(no, btn) {
 
 async function openGrammarLesson(no, restoring = false) {
   if (!TOKEN) { go('login'); return; }
+  GrammarCards.clear();
   if (!restoring && $('gra-list-card') && !$('gra-list-card').hidden) GRAM_LIST_Y = window.scrollY;
   stopPlay();
   if (LPOD) lpodClose();
@@ -6134,8 +6140,9 @@ async function openGrammarLesson(no, restoring = false) {
   }
   try { GRAM = await api(`/grammar/lessons/${no}?book=${encodeURIComponent(GRAM_BOOK)}`, request); }
   catch (e) { if (!request.current()) return; $('gra-detail').innerHTML = `<div class="card"><p class="hint">${esc(e.message)}</p></div>`; return; }
-  screens.save('grammar');
   renderGraDetail();
+  screens.save('grammar');
+  if (!restoring) await GrammarCards.mount(GRAM);
 }
 
 function graRenderBody(blocks, p) {
@@ -6256,6 +6263,13 @@ function graPointHTML(p, open) {
   </div>`;
 }
 
+function setGraExpanded(el, open) {
+  el.querySelector('.gra-point-body').hidden = !open;
+  el.classList.toggle('open', open);
+  el.querySelector('.gra-head-toggle').setAttribute('aria-expanded', String(open));
+  if (!open) el.querySelectorAll('.gra-clips audio').forEach(a => a.pause());
+}
+
 function renderGraDetail() {
   const points = GRAM.points || [];
   const secs = [['grammar', '语法解释'], ['expression', '表达扩展']];
@@ -6294,12 +6308,7 @@ function renderGraDetail() {
   box.querySelectorAll('.gra-point').forEach(cardEl => {
     const head = cardEl.querySelector('.gra-head-toggle');
     const body = cardEl.querySelector('.gra-point-body');
-    head.onclick = () => {
-      body.hidden = !body.hidden;
-      cardEl.classList.toggle('open', !body.hidden);
-      head.setAttribute('aria-expanded', String(!body.hidden));
-      if (body.hidden) cardEl.querySelectorAll('.gra-clips audio').forEach(a => a.pause());
-    };
+    head.onclick = () => setGraExpanded(cardEl, body.hidden);
     const ask = cardEl.querySelector('.gra-ask');
     if (ask) ask.onclick = (ev) => {
       ev.stopPropagation();
@@ -6312,11 +6321,7 @@ function renderGraDetail() {
       const p = points.find(x => x.id === cardEl.dataset.pid);
       if (!p) return;
       const show = clipBox.hidden;
-      if (show && body.hidden) {
-        body.hidden = false;
-        cardEl.classList.add('open');
-        head.setAttribute('aria-expanded', 'true');
-      }
+      if (show && body.hidden) setGraExpanded(cardEl, true);
       clipBox.hidden = !show;
       clipBtn.classList.toggle('on', show);
       if (show) loadGraClips(p, clipBox);
@@ -6336,7 +6341,10 @@ function renderGraDetail() {
     const p = points.find(x => x.id === el.dataset.pid);
     const e = p && p.examples.find(x => String(x.seq) === el.dataset.seq);
     if (!e) return;
-    el.querySelector('.gra-say').onclick = (ev) => { ev.stopPropagation(); sayAudio(e.text, ev.currentTarget, false, e.ruby_tokens); };
+    el.querySelector('.gra-say').onclick = ev => {
+      ev.stopPropagation();
+      if (!GrammarCards.localAudio(e, ev.currentTarget)) sayAudio(e.text, ev.currentTarget, false, e.ruby_tokens);
+    };
     const ask = el.querySelector('.gra-ex-ask');
     if (ask) ask.onclick = (ev) => { ev.stopPropagation(); openAiAskExample(p, e); };
     const recBtn = el.querySelector('[data-link="rec"]');
@@ -14349,8 +14357,11 @@ screens.register('notebook', {
   },
 });
 screens.register('grammar', {
-  snapshot: () => ({ book: GRAM_BOOK, no: GRAM?.lesson_no, listY: GRAM_LIST_Y }),
-  restore(p) {
+  leave: GrammarCards.clear,
+  snapshot: () => ({ book: GRAM_BOOK, no: GRAM?.lesson_no, listY: GRAM_LIST_Y,
+    expanded: GRAM && [...$('gra-detail').querySelectorAll('.gra-point.open')].map(el => el.dataset.pid),
+    cards: GrammarCards.snapshot() }),
+  async restore(p) {
     if (p.book && p.book !== GRAM_BOOK) {
       GRAM_BOOK = p.book;
       GRAM_LESSONS = null;
@@ -14358,7 +14369,11 @@ screens.register('grammar', {
     }
     GRAM_LIST_Y = p.listY || 0;
     if (p.no) {
-      if (GRAM?.lesson_no !== p.no) return openGrammarLesson(p.no, true);
+      if (GRAM?.lesson_no !== p.no) await openGrammarLesson(p.no, true);
+      if (CUR_SCREEN !== 'grammar' || GRAM?.lesson_no !== p.no) return;
+      if (p.expanded) $('gra-detail').querySelectorAll('.gra-point').forEach(el =>
+        setGraExpanded(el, p.expanded.includes(el.dataset.pid)));
+      await GrammarCards.restore(GRAM, p.cards);
     } else return goGrammar(true);
   },
 });

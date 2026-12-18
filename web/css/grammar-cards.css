@@ -1,0 +1,76 @@
+.gc-tag { color:var(--jade); font-weight:600; font-size:12px; margin-top:6px; }
+.gc-today,.gc-practice,.gc-head,.gc-row,.gc-example {
+  display:flex; align-items:center; gap:8px;
+}
+.gc-today {
+  padding:12px; margin-top:14px; border:1px solid #c8dace; border-radius:var(--r-md);
+  background:linear-gradient(110deg,#eef5ec,#fffaf0); font-size:15px;
+}
+.gc-today > div,.gc-head > div,.gc-example > div { flex:1; min-width:0; }
+.gc-today small,.gc-sheet small { display:block; font-size:13px; color:var(--ink2); line-height:1.6; }
+.gc-today .gc-art { width:46px; }
+.gc-practice { color:var(--jade); font-size:14px; justify-content:space-between; margin-top:10px; }
+.gc-today button,.gc-practice button,.gc-sheet button,.gc-back {
+  font:600 14px/1.5 var(--sans); padding:8px 12px; min-width:44px; min-height:44px;
+  border:0; border-radius:14px; color:var(--jade); background:var(--jade-soft);
+  cursor:pointer; touch-action:manipulation;
+}
+.gc-today button,.gc-sheet .gc-primary,.gc-back {
+  color:white; background:var(--jade);
+}
+.gc-practice button,.gc-back { border-radius:24px; padding-inline:18px; }
+.gc-back {
+  position:fixed; bottom:calc(18px + env(safe-area-inset-bottom)); left:50%;
+  transform:translateX(-50%); z-index:var(--z-player); box-shadow:0 5px 18px #102c2050;
+}
+.gc-lock,.gc-lock body { overflow:hidden; overscroll-behavior:none; }
+.gc-shade {
+  position:fixed; inset:0; z-index:var(--z-modal); display:flex; justify-content:center;
+  align-items:flex-end; background:rgba(35,30,21,.41); overscroll-behavior:contain;
+}
+.gc-sheet {
+  width:min(100%,510px); max-height:85vh; max-height:85dvh; background:var(--surface);
+  border-radius:24px 24px 0 0; box-shadow:var(--shadow-lg);
+  display:flex; flex-direction:column; font-size:15px; line-height:1.65; overflow-wrap:anywhere;
+}
+.gc-head { padding:14px 18px 12px; border-bottom:1px solid var(--line); }
+.gc-head h2 { font:700 21px/1.45 var(--serif); margin:0; }
+.gc-head .gc-step,.gc-example b { font:600 12px/1.6 var(--sans); color:var(--jade); }
+.gc-head .gc-close { font:24px/1 var(--sans); color:var(--ink2); background:var(--surface-2); }
+.gc-body {
+  overflow:auto; overscroll-behavior:contain; text-align:center; outline:none;
+  padding:16px 18px calc(22px + env(safe-area-inset-bottom)); min-height:min(280px,50vh);
+}
+.gc-body > * + * { margin-top:14px; }
+.gc-body > h3 { font:700 18px/1.6 var(--serif); margin-bottom:0; }
+.gc-scene,.gc-body p { color:var(--ink2); margin-bottom:0; }
+.gc-body .gc-art { width:100%; height:118px; display:block; margin:0 auto 10px; }
+.gc-row { justify-content:center; }
+.gc-row button:not(.gc-voice) { flex:1; }
+.gc-row b { flex:1; }
+.gc-sheet .gc-good { background:#d9efe2; }
+.gc-sheet .gc-bad,.gc-body .gc-warn { color:var(--accent-deep); background:var(--accent-soft); }
+.gc-sheet button:disabled { opacity:.52; cursor:default; }
+.gc-sheet .gc-option { background:var(--surface-2); color:var(--ink); text-align:left; font-size:16px; }
+.gc-sheet .gc-option[aria-pressed=true] { box-shadow:inset 0 0 0 2px var(--jade); }
+.gc-sheet .gc-voice { display:grid; place-items:center; padding:0; border-radius:50%; flex:none; }
+.gc-voice svg { width:22px; height:22px; }
+.gc-voice.gc-playing svg { display:none; }
+.gc-voice.gc-playing::before { content:""; width:13px; height:13px; border-radius:3px; background:currentColor; }
+.gc-sheet .gc-playing { color:white; background:var(--jade); }
+.gc-example,.gc-hint { background:var(--surface-2); border-radius:16px; padding:14px; }
+.gc-example { text-align:left; font-size:14px; }
+.gc-jp,.gc-hint { font:700 19px/1.9 var(--serif); text-wrap:balance; }
+.gc-example small { text-wrap:balance; margin-bottom:6px; }
+.gc-shade button:focus-visible,.gc-today button:focus-visible,.gc-practice button:focus-visible,.gc-back:focus-visible {
+  outline:3px solid var(--gold); outline-offset:1px;
+}
+@media(max-width:375px) {
+  .gc-today .gc-art { width:32px; }
+  .gc-body { padding-inline:14px; }
+  .gc-sheet button { padding-inline:8px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .gc-sheet { animation:gc-rise .2s var(--ease); }
+  @keyframes gc-rise { from { transform:translateY(24px); opacity:.4; } }
+}
