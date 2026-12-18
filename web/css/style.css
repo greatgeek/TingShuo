@@ -4215,18 +4215,50 @@ body.game-on { overflow: hidden; }
 .pb-empty { padding: 30px 10px; text-align: center; color: var(--ink3); font-size: 13px; }
 
 #sc-pb-reader { gap: 8px; padding-bottom: 16px; }
-.pb-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.pb-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pb-top-main { min-width: 0; }
-.pb-top-main h2 { margin: 0; font-size: 16px; line-height: 1.35; font-family: var(--serif); letter-spacing: .02em; }
+.pb-top-main h2 {
+  margin: 0; font-size: 16px; line-height: 1.35; font-family: var(--serif); letter-spacing: .02em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .pb-top-main h2::before { display: none; }
 .pb-top-main .hint { margin-top: 2px; font-size: 11.5px; }
-.pb-tools { display: flex; gap: 6px; flex: none; }
+.pb-tools { display: flex; align-items: center; gap: 6px; flex: none; }
 .pb-tool {
-  min-width: 34px; height: 30px; padding: 0 8px; border: 1px solid var(--line);
-  background: var(--surface); color: var(--ink2); border-radius: 999px; font-size: 12.5px;
-  cursor: pointer; font-family: var(--sans);
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--ink2); font: 12.5px/1 var(--sans); cursor: pointer;
 }
-.pb-tool.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-deep); }
+.pb-switches {
+  display: flex; gap: 4px; padding: 3px; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: linear-gradient(var(--surface), var(--surface-2));
+  box-shadow: inset 0 1px 0 #fff, 0 2px 5px rgba(74, 52, 23, .07);
+}
+.pb-switches .pb-tool {
+  position: relative; width: 40px; height: 34px; padding: 0; border: 0;
+  background: transparent; font-size: 14px; font-weight: 600;
+}
+#pb-hint { font: bold 17px/1 Georgia, var(--serif); letter-spacing: -.03em; }
+#pb-zh { --tool-color: var(--jade); --tool-hover: var(--jade-soft); }
+.pb-switches:not(:has(.on, :focus-visible, :hover, :active)) #pb-zh::before {
+  content: ""; position: absolute; left: -2.5px; width: 1px; height: 15px; background: var(--line-strong);
+}
+.pb-switches .pb-tool.on {
+  color: var(--surface); background: var(--tool-color, var(--accent));
+  box-shadow: inset 0 1px 2px rgba(36, 31, 25, .14), 0 1px 1px #fff;
+}
+@media (hover: hover) {
+  .pb-tool:enabled:not(.on):hover {
+    background: var(--tool-hover, var(--accent-soft)); color: var(--tool-color, var(--accent));
+  }
+  .pb-tool.on:enabled:hover { filter: brightness(1.08); }
+}
+.pb-tool:enabled:active { transform: scale(.95); }
+.pb-tool:focus-visible { outline: 2px solid var(--tool-color, var(--accent)); outline-offset: 1px; }
+.pb-tool:disabled { opacity: .45; cursor: default; }
+@media (max-width: 380px) {
+  #pb-retry { font-size: 12px; padding: 0 3px; }
+}
 .pb-stage {
   flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
   overflow: hidden; position: relative; touch-action: pan-y pinch-zoom;

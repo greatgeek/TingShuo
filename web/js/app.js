@@ -13948,7 +13948,9 @@ function pbOpen(id, view) {
     $('pb-zh').style.display = PB_BOOK.has_translation ? 'inline-flex' : 'none';
     $('pb-zh').classList.remove('on');
     $('pb-zh').textContent = '中';
+    $('pb-zh').title = '切换中文页';
     $('pb-hint').classList.remove('on');
+    $('pb-hint').setAttribute('aria-pressed', 'false');
     const start = (PB_BOOK.last_page > 0 && !PB_BOOK.finished) ? Math.min(PB_BOOK.last_page, PB_PAGES.length) : 1;
     PB_PAGEIDX = Math.max(0, Math.min(view?.page ?? start - 1, PB_PAGES.length - 1));
     if (view?.zh) pbToggleZh();
@@ -14048,6 +14050,7 @@ function pbToggleZh() {
   PB_ZH = !PB_ZH;
   $('pb-zh').classList.toggle('on', PB_ZH);
   $('pb-zh').textContent = PB_ZH ? '日' : '中';
+  $('pb-zh').title = PB_ZH ? '切换日文页' : '切换中文页';
   pbRenderPage();
 }
 
@@ -14055,6 +14058,7 @@ function pbToggleHint() {
   PB_HINT = !PB_HINT;
   screens.save('pb-reader');
   $('pb-hint').classList.toggle('on', PB_HINT);
+  $('pb-hint').setAttribute('aria-pressed', String(PB_HINT));
   $('pb-hots').classList.toggle('show', PB_HINT);
 }
 
