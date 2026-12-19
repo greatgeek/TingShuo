@@ -111,6 +111,67 @@ func TestLesson7Bundle(t *testing.T) {
 	checkLessonBundle(t, 7, 28, expected)
 }
 
+func TestLesson8Bundle(t *testing.T) {
+	expected := map[string]string{
+		// 会话用单词
+		"ファーストフード店": "", "フードコート": "", "店員": "", "地下": "", "エスカレーター": "", "左側": "",
+		"次": "", "お客様": "", "いらっしゃいませ": "", "チーズバーガー": "", "一つ": "", "ホットコーヒー": "",
+		"かしこまりました": "", "サイズ(size)": "", "どう": "", "なさいます": "", "会計": "", "百": "",
+		"十": "", "円": "", "レシート(receipt)": "", "お返し": "", "アップルパイ": "", "ポイントカード": "",
+		"大丈夫": "", "アリペイ": "",
+		// 语法解释用单词
+		"水族館": "", "入場券": "", "セット": "", "ビール": "", "シャツ": "", "二人": "",
+		"E メール": "", "エレベーター": "", "担当者": "", "休み": "", "最近": "", "千": "",
+		"万": "", "億": "", "いくら": "", "本": "", "枚": "", "台": "",
+		"ヨーグルト": "", "リボン": "", "ゴールド": "", "現金": "", "カード": "",
+		// 习题用单词
+		"辞書": "", "自転車": "", "手帳": "", "ハンドソープ": "", "奥": "", "棚": "",
+		"フライドチキン": "", "カプチーノ": "", "連絡": "", "お皿": "", "コップ": "", "天ぷら": "",
+		"鶏肉": "", "唐揚げ": "", "タオル": "", "セーター": "", "Ｔシャツ": "", "ケーキ": "",
+		"花": "", "ストーブ": "",
+		// 表达扩展用单词
+		"六百": "", "八百": "", "八千": "", "一万": "", "一億": "", "〜円": "",
+		"〜本": "", "一本": "", "〜つ": "", "〜個": "", "〜枚": "", "〜匹": "",
+		"〜歳": "", "何歳": "", "明日": "", "〜をください": "", "〜をお願いします": "", "〜でお願いします": "",
+		"お会計、お願いします": "", "〜円のお返しです": "", "わかりました": "", "大丈夫です": "",
+	}
+	if len(expected) != 91 {
+		t.Fatalf("expected 91 new words, got %d", len(expected))
+	}
+	checkLessonBundle(t, 8, 31, expected)
+}
+
+func TestLesson9Bundle(t *testing.T) {
+	expected := map[string]string{
+		// 会话用单词
+		"ちゃん": "", "スマホケース": "", "蟹座": "", "今年": "", "ラッキーカラー": "", "留学生活": "",
+		"順調": "", "性格": "", "明るい": "", "おかげ": "", "いろいろ": "", "どういたしまして": "",
+		"もしかして": "", "山羊座": "", "どうして": "", "とても": "", "真面目": "", "そんなに": "",
+		"でも": "", "誕生日": "", "来月": "", "ええと": "", "土曜日": "", "パーティー": "",
+		"本当": "", "しましょう": "",
+		// 语法解释用单词
+		"寒い": "", "映画": "", "面白い": "", "親切": "", "簡単": "", "いい": "",
+		"象": "", "鼻": "", "長い": "", "富士山": "", "形": "", "天気": "",
+		"難しい": "", "遅い": "", "アイスクリーム": "", "暑い": "", "雪": "", "すごい": "",
+		"みんな": "", "洋服": "", "合格": "", "そんな": "", "こと": "", "後": "",
+		// 习题用单词
+		"来週": "", "好き": "", "優しい": "", "楽しい": "", "仕事": "", "新しい": "",
+		"冬": "", "暖かい": "", "皆さん": "", "買い物": "", "便利": "", "歴史": "",
+		"勉強": "", "きれい": "", "美味しい": "", "頭": "", "就職活動": "", "能力": "",
+		"高い": "", "調子": "", "A 型": "", "几帳面": "", "システムエンジニア": "", "上手": "",
+		"クリスマス": "",
+		// 表达扩展用单词
+		"よ": "", "ね": "", "ねえ": "", "〜さんのおかげです": "", "どうしてですか": "", "いえいえ": "",
+		"いいですね": "", "何年": "", "何月": "", "何日": "", "何曜日": "", "月曜日": "",
+		"火曜日": "", "水曜日": "", "木曜日": "", "金曜日": "", "日曜日": "", "4月": "",
+		"1日": "", "20日": "",
+	}
+	if len(expected) != 95 {
+		t.Fatalf("expected 95 new words, got %d", len(expected))
+	}
+	checkLessonBundle(t, 9, 32, expected)
+}
+
 func TestLesson16Bundle(t *testing.T) {
 	expected := map[string]string{
 		"サークル": "サークル", "ウェブサイト": "ウェブサイト", "申し込み": "もうしこみ", "当選": "とうせん", "花見": "はなみ", "仲間": "なかま",
@@ -187,7 +248,7 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 			t.Fatalf("missing asset %s", name)
 		}
 	}
-	if m.Version != 1 || len(eps) != 102 || len(eps) != len(m.Episodes) {
+	if m.Version != 1 || len(eps) != 165 || len(eps) != len(m.Episodes) {
 		t.Fatalf("unexpected manifest: version %d, %d episodes", m.Version, len(m.Episodes))
 	}
 	rawCounts, err := os.ReadFile(filepath.Join(root, "lessons.json"))
@@ -215,7 +276,7 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 		}
 		actual[fmt.Sprint(a.Lesson)]++
 	}
-	if totalWords != 510 || totalCues != 2040 || batchWords != 255 || batchCues != 1020 {
+	if totalWords != 825 || totalCues != 3300 || batchWords != 255 || batchCues != 1020 {
 		t.Fatalf("manifest: %d words, %d cues; lessons 6+7: %d words, %d cues", totalWords, totalCues, batchWords, batchCues)
 	}
 	if !maps.Equal(counts, actual) || actual[fmt.Sprint(lesson)] != count {
@@ -268,9 +329,9 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 		switch {
 		case lesson == 5 && a.Number == 1:
 			wantNew = 5
-		case lesson == 6 && a.Number == 23:
+		case lesson == 6 && a.Number == 23, lesson == 8 && a.Number == 31:
 			wantNew = 1
-		case lesson == 7 && a.Number == 28, lesson == 16 && a.Number == 23:
+		case lesson == 7 && a.Number == 28, lesson == 9 && a.Number == 32, lesson == 16 && a.Number == 23:
 			wantNew = 2
 		}
 		if roles["new"] != wantNew || roles["review"] != 5-wantNew || len(a.Cues) != 20 {
