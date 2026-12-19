@@ -7870,7 +7870,7 @@ function recRenderList() {
       <div class="rec-stat"><span>背诵</span><div class="track"><i class="recited" style="width:${pctR}%"></i></div><span>${it.recited_count}/${it.line_count}</span></div>
       <div class="rec-stat"><span>听写</span><div class="track"><i class="dict" style="width:${pctD}%"></i></div><span>${it.dict_count}/${it.line_count}</span></div>
       <div class="lib-meta" style="margin-top:6px">训练：听懂 ${it.listen_mastered || 0}/${it.line_count} · 背出 ${it.recite_mastered || 0}/${it.line_count}</div>
-    </button>${Number(it.lesson_no) === 16 ? '<button class="va-lesson" type="button">本课小剧场 · 6集 ›</button>' : ''}`;
+    </button>${Number(it.lesson_no) === 16 ? '<button class="va-lesson" type="button">本课小剧场 · 23集 ›</button>' : ''}`;
   }).join('');
   $('rec-list-hint').textContent = '进度按行记在账号里，换设备登录也会同步。';
 }

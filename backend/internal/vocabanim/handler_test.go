@@ -65,7 +65,7 @@ func TestDaily(t *testing.T) {
 	}
 }
 
-// 对仓库随附的第16课全部六集再做一次跨文件检查，避免更新清单后播放器指向不存在的片段。
+// 对仓库随附的第16课全部 23 集再做一次跨文件检查，避免更新清单后播放器指向不存在的片段。
 func TestLesson16Bundle(t *testing.T) {
 	root := "../../../web/vocab-animation"
 	raw, err := os.ReadFile(filepath.Join(root, "index.json"))
@@ -112,13 +112,33 @@ func TestLesson16Bundle(t *testing.T) {
 			t.Fatalf("missing asset %s", name)
 		}
 	}
-	if m.Version != 1 || len(m.Episodes) != 6 || len(eps) != 6 {
+	if m.Version != 1 || len(m.Episodes) != 23 || len(eps) != 23 {
 		t.Fatalf("unexpected lesson 16 bundle: version %d, %d episodes", m.Version, len(m.Episodes))
 	}
 	expected := map[string]string{
 		"サークル": "サークル", "ウェブサイト": "ウェブサイト", "申し込み": "もうしこみ", "当選": "とうせん", "花見": "はなみ", "仲間": "なかま",
 		"たち": "たち", "講演会": "こうえんかい", "参加": "さんか", "届く": "とどく", "始まる": "はじまる", "出発": "しゅっぱつ",
 		"ところで": "ところで", "家": "うち", "何冊": "なんさつ", "サイン": "サイン", "歩く": "あるく", "相談": "そうだん",
+		"散歩": "さんぽ", "音楽": "おんがく", "考える": "かんがえる",
+		"パワーポイント": "パワーポイント", "議論": "ぎろん", "続く": "つづく",
+		"日系企業": "にっけいきぎょう", "企業": "きぎょう", "社": "しゃ",
+		"訪問": "ほうもん", "何度": "なんど", "大事": "だいじ",
+		"タバコ": "タバコ", "止める": "やめる", "体": "からだ",
+		"悪い": "わるい", "海外": "かいがい", "タオル": "タオル",
+		"期末": "きまつ", "お腹": "おなか", "痛い": "いたい",
+		"限": "げん", "結果": "けっか", "勝つ": "かつ",
+		"スーパー": "スーパー", "林檎": "りんご", "アイス": "アイス",
+		"ジュース": "ジュース", "顔色": "かおいろ", "財布": "さいふ",
+		"頭": "あたま", "薬": "くすり", "病院": "びょういん",
+		"患者": "かんじゃ", "残業": "ざんぎょう", "やっぱり": "やっぱり",
+		"博物館": "はくぶつかん", "上野公園": "うえのこうえん", "体育館": "たいいくかん",
+		"コンサート": "コンサート", "ドレス": "ドレス", "グッズ": "グッズ",
+		"新幹線": "しんかんせん", "3時": "さんじ", "1時半": "いちじはん",
+		"3限": "さんげん", "サマーセール": "サマーセール", "スパイダーマン(Spider-Man)": "スパイダーマン",
+		"届ける": "とどける", "〜よね": "よね",
+	}
+	if len(expected) != 68 {
+		t.Fatalf("expected 68 new words, got %d", len(expected))
 	}
 	keys := map[string]bool{}
 	for i, a := range m.Episodes {
@@ -157,7 +177,11 @@ func TestLesson16Bundle(t *testing.T) {
 			check(w.Audio)
 			check(w.Poster)
 		}
-		if roles["new"] != 3 || roles["review"] != 2 || len(a.Cues) != 20 {
+		wantNew := 3
+		if a.Number == 23 {
+			wantNew = 2
+		}
+		if roles["new"] != wantNew || roles["review"] != 5-wantNew || len(a.Cues) != 20 {
 			t.Fatal(a.ID)
 		}
 		end = 0
@@ -176,6 +200,9 @@ func TestLesson16Bundle(t *testing.T) {
 			}
 			end = c.End
 		}
+	}
+	if len(keys) != 115 {
+		t.Fatalf("expected 115 unique word keys, got %d", len(keys))
 	}
 	if len(expected) != 0 {
 		t.Fatalf("missing new words: %v", expected)
