@@ -38,13 +38,13 @@
 .va-box { margin-top:12px; }
 .va-word-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; margin-top:6px; overflow-wrap:anywhere; }
 .va-word-head h2 { text-wrap:balance; }
-.va-word-mean { color:#64686b; font-size:14px; }
+.va-word-mean { color:#64686b; font-size:14px; overflow-wrap:anywhere; }
 .va-example { margin-top:12px; border-left:3px solid #cca160; padding-left:10px; color:#64686b; font-size:14px; }
-.va-example-ja { padding-top:6px; color:var(--va-navy); font-size:22px; font-weight:600; line-height:1.9; text-wrap:balance; }
-.va-word-head ruby,.va-example-ja ruby { ruby-position:over; }
-.va-word-head rt,.va-example-ja rt { color:var(--va-teal); font-size:.5em; font-weight:500; }
+.va-example-ja,.va-label { color:var(--va-navy); font-size:22px; font-weight:600; line-height:1.9; }
+.va-example-ja { padding-top:6px; text-wrap:balance; }
+.va ruby { ruby-position:over; }
+.va rt { color:var(--va-teal); font-size:.5em; font-weight:500; padding-bottom:2px; }
 .va-word-head rt { padding-bottom:5px; }
-.va-example-ja rt { padding-bottom:2px; }
 .va-chips { display:flex; flex-wrap:wrap; gap:5px; }
 .va-chips button { font-size:13px; padding:5px 9px; }
 .va-chips [aria-current=true] { background:#d7eee6; border-color:#8cb6ae; color:#11574d; }
@@ -52,15 +52,17 @@
 .va-film video { display:block; width:100%; height:100%; border-radius:18px; background:#19304a; }
 .va .va-play { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); }
 .va-sub:not(:empty) { position:absolute; z-index:1; bottom:69px; left:50%; transform:translateX(-50%);
-  width:max-content; max-width:min(94vw,440px); border-radius:14px; padding:0 5px 3px;
-  background:rgba(22,46,70,.94); color:white; text-align:center; font-size:13px; }
-.va-sub div:first-child { font-weight:600; }
-.va-sub div:last-child { color:#ffe5ab; }
-.va .va-token { padding:0 2px; background:none; border:0; font-size:clamp(14px,4vw,16px); border-radius:6px; }
+  width:max-content; max-width:min(94vw,440px); border-radius:14px; padding:6px 9px;
+  background:rgba(22,46,70,.94); color:#ffe5ab; text-align:center; font-size:13px; line-height:1.5; text-wrap:balance; }
+.va-sub [lang=ja] { color:white; font-size:clamp(15px,4vw,16px); font-weight:600; line-height:2; }
+.va-sub rt { color:#fff0ca; font-size:.55em; padding-bottom:1px; }
+.va .va-token { min-width:0; min-height:0; max-width:100%; padding:0 1px; background:none; border:0;
+  font:inherit; border-radius:6px; vertical-align:baseline; overflow-wrap:anywhere; }
 .va-token:hover { text-decoration:underline; }
 .va-mask { position:fixed; inset:0; z-index:150; background:rgba(18,36,54,.46); display:flex; justify-content:center; align-items:end; }
 .va-sheet { background:var(--surface); border-radius:24px 24px 0 0; padding:14px 20px max(20px,env(safe-area-inset-bottom)); width:min(100%,540px); max-height:95svh; overflow:auto; }
 .va-sheet p { font-size:15px; margin:10px 0; }
+.va-sheet .va-link { flex:none; }
 .va .va-toggle { width:100%; text-align:left; margin:4px 0; }
 .va-toggle:after { content:'关'; float:right; color:#64686b; }
 .va-toggle[aria-pressed=true]:after { content:'开'; color:var(--va-teal); }
@@ -93,6 +95,4 @@
 #va-answer { scroll-margin-bottom:70px; }
 #va-answer:has(#va-grade) { padding-bottom:56px; }
 #va-words .va-line { margin:6px 0; }
-.va-sub { line-height:1.4; }
-.va-sub div[lang=ja]:first-child { white-space:normal; }
 

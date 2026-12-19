@@ -75,7 +75,7 @@ window.VocabAnim = (() => {
     if (tab === 'due') {
       html += due.length ? btn('due',`开始回想（${due.length}）`,'va-main') : '<p>今天没有到期的词</p>'+btn('stories','去看看故事');
       for (const w of due) {
-        html += `<div class="va-box"><b>${e(w.surface)}</b>　${e(w.reading)} · ${e(w.meaning)}
+        html += `<div class="va-box">${wordLabel(w)}
           <p>${title(episode(w.episode_id))} · 遗忘 ${w.error_count} 次${w.last_recall?' · 上次'+labels[w.last_recall.rating]:''}</p></div>`;
       }
     } else {
@@ -150,7 +150,7 @@ window.VocabAnim = (() => {
     v.onerror = () => { v.nextElementSibling.hidden = false; v.nextElementSibling.textContent = '加载失败，重试'; };
     return v;
   }
-  function panel(name, content) {
+  function panel(name, content, word) {
     video?.pause();
     audioCoordinator.stop();
     closeSheet();
@@ -158,7 +158,7 @@ window.VocabAnim = (() => {
     sheet = document.createElement('div');
     sheet.className = 'va-mask';
     sheet.innerHTML = `<div class="va-sheet" role="dialog" aria-modal="true" aria-label="${e(name)}">
-      <div class="va-line"><b>${e(name)}</b>${btn('close','关闭','va-link')}</div>${content}</div>`;
+      <div class="va-line">${word ? wordLabel(word) : `<b>${e(name)}</b>`}${btn('close','关闭','va-link')}</div>${content}</div>`;
     root.append(sheet);
     sheet.onclick = ev => { if (ev.target === sheet) closeSheet(); };
     sheet.querySelector('button').focus({preventScroll:true});
@@ -183,18 +183,25 @@ window.VocabAnim = (() => {
   });
   function clip(words, i = 0) {
     const w = words[i];
-    panel(w.surface+' · '+w.meaning, movie(w.story_clip,w.poster)+`<p>${e(w.example)}<br>${e(w.example_kana)}<br>${e(w.example_zh)}</p>`);
+    panel(w.surface+' · '+w.meaning, movie(w.story_clip,w.poster)+sentence(w), w);
     const v = attach(sheet);
     v.onended = () => i+1 < words.length ? clip(words,i+1) : closeSheet();
     play(v);
   }
-  const tokens = c => c.tokens.map(t => /^[。、！？]$/.test(t.s) ? e(t.s) :
-    btn('dict',e(t.s),'va-token',`data-s="${e(t.s)}" data-q="${e(t.q)}"`)).join('');
+  function tokens(parts, {showRuby = true, clickable = false} = {}) {
+    return parts.map(t => {
+      const text = showRuby ? rubyToken(t) : e(t.s);
+      if (!clickable || /^\p{P}+$/u.test(t.s)) return text;
+      return btn('dict',text,'va-token',`data-s="${e(t.s)}" data-q="${e(t.q || t.s)}"`);
+    }).join('');
+  }
   function subtitles(c) {
     cue = c;
     const layer = root.querySelector('.va-sub');
-    layer.innerHTML = c ? [subs[0]?`<div lang="ja">${tokens(c)}</div>`:'',
-      subs[1]?`<div lang="ja">${e(c.kana)}</div>`:'',subs[2]?`<div>${e(c.zh)}</div>`:''].join('') : '';
+    if (!c) return layer.replaceChildren();
+    const [original, kana, chinese] = subs;
+    const ja = original ? tokens(c.tokens, {showRuby:kana, clickable:true}) : kana ? e(c.kana) : '';
+    layer.innerHTML = (ja ? `<div lang="ja">${ja}</div>` : '') + (chinese ? `<div>${e(c.zh)}</div>` : '');
   }
   function settings() {
     panel('字幕设置', ['日语原文','假名标注','中文翻译'].map((s,i) =>
@@ -202,21 +209,26 @@ window.VocabAnim = (() => {
       `<div class="va-actions">${btn('hide','全部隐藏')}${btn('reset','恢复默认')}</div>`);
   }
   function rubyToken({s, r}) {
-    if (s === r || !/[一-龯]/.test(s)) return e(s);
+    if (!r || s === r || !/[一-龯]/.test(s)) return e(s);
     // 只拆读音完全匹配的前后假名，含数字或内部假名的词保留整词注音。
     const core = rubyCore(s, r);
     if (!core || !/^[一-龯]+$/.test(core.coreS)) return `<ruby>${e(s)}<rt>${e(r)}</rt></ruby>`;
     return `${e(core.pre)}<ruby>${e(core.coreS)}<rt>${e(core.coreR)}</rt></ruby>${e(core.suf)}`;
+  }
+  function wordLabel(w) {
+    return `<div class="va-word-mean"><b class="va-label" lang="ja">${rubyToken({s:w.surface, r:w.reading})}</b> · ${e(w.meaning)}</div>`;
+  }
+  function example(parts, zh, clickable = false) {
+    return `<div class="va-example">
+      <div class="va-example-ja${clickable ? ' va-parse' : ''}" lang="ja">${tokens(parts, {clickable})}</div>
+      <div class="va-example-zh">${e(zh)}</div></div>`;
   }
   function sentence(w) {
     const parts = episode(w.episode_id)?.cues?.find(c => c.jp === w.example)?.tokens;
     const aligned = parts?.length && parts.every(t => t.s && t.r)
       && parts.map(t => t.s).join('') === w.example
       && parts.map(t => t.r).join('') === w.example_kana;
-    return `<div class="va-example">
-      <div class="va-example-ja" lang="ja">${aligned ? parts.map(rubyToken).join('') : e(w.example)}</div>
-      ${aligned ? '' : `<div lang="ja">${e(w.example_kana)}</div>`}
-      <div class="va-example-zh">${e(w.example_zh)}</div></div>`;
+    return example(aligned ? parts : [{s:w.example, r:w.example_kana}], w.example_zh);
   }
   function card(w, story) {
     const marked = w.marked || (w.last_recall?.today && w.last_recall.rating==='watch_forgot');
@@ -415,7 +427,7 @@ window.VocabAnim = (() => {
         return subtitles(cue);
       case 'analysis': {
         const c = cue || ep.cues.find(x => x.start>=current.clip_start);
-        return panel('本句解析',`<div class="va-parse">${tokens(c)}</div>${e(c.kana)}<br>${e(c.zh)}<p>${e(c.analysis || current.analysis)}</p>`);
+        return panel('本句解析',example(c.tokens, c.zh, true)+`<p>${e(c.analysis || current.analysis)}</p>`);
       }
       case 'dict': case 'lookup':
         video.pause();
