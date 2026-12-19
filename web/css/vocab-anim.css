@@ -37,7 +37,9 @@
 .va-lesson { color:var(--va-teal); background:#e7f3ec; margin-bottom:10px; width:100%; }
 .va-box { margin-top:12px; }
 .va-example { margin-top:12px; border-left:3px solid #cca160; padding-left:10px; color:#64686b; font-size:14px; }
-.va-example b { color:var(--va-navy); font-size:16px; }
+.va-example-ja { padding-top:6px; color:var(--va-navy); font-size:22px; font-weight:600; line-height:1.9; text-wrap:balance; }
+.va-example-ja ruby { ruby-position:over; }
+.va-example-ja rt { padding-bottom:2px; color:var(--va-teal); font-size:.5em; font-weight:500; }
 .va-chips { display:flex; flex-wrap:wrap; gap:5px; }
 .va-chips button { font-size:13px; padding:5px 9px; }
 .va-chips [aria-current=true] { background:#d7eee6; border-color:#8cb6ae; color:#11574d; }

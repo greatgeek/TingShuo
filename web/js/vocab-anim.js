@@ -201,7 +201,23 @@ window.VocabAnim = (() => {
       btn('toggle:'+i,s,'va-toggle',`aria-pressed="${subs[i]}"`)).join('')+
       `<div class="va-actions">${btn('hide','全部隐藏')}${btn('reset','恢复默认')}</div>`);
   }
-  const sentence = w => `<div class="va-example"><b lang="ja">${e(w.example)}</b><br>${e(w.example_kana)}<br>${e(w.example_zh)}</div>`;
+  function exampleToken({s, r}) {
+    if (s === r || !/[一-龯]/.test(s)) return e(s);
+    // 只拆读音完全匹配的前后假名，含数字或内部假名的词保留整词注音。
+    const core = rubyCore(s, r);
+    if (!core || !/^[一-龯]+$/.test(core.coreS)) return `<ruby>${e(s)}<rt>${e(r)}</rt></ruby>`;
+    return `${e(core.pre)}<ruby>${e(core.coreS)}<rt>${e(core.coreR)}</rt></ruby>${e(core.suf)}`;
+  }
+  function sentence(w) {
+    const parts = episode(w.episode_id)?.cues?.find(c => c.jp === w.example)?.tokens;
+    const aligned = parts?.length && parts.every(t => t.s && t.r)
+      && parts.map(t => t.s).join('') === w.example
+      && parts.map(t => t.r).join('') === w.example_kana;
+    return `<div class="va-example">
+      <div class="va-example-ja" lang="ja">${aligned ? parts.map(exampleToken).join('') : e(w.example)}</div>
+      ${aligned ? '' : `<div lang="ja">${e(w.example_kana)}</div>`}
+      <div class="va-example-zh">${e(w.example_zh)}</div></div>`;
+  }
   function card(w, story) {
     const marked = w.marked || (w.last_recall?.today && w.last_recall.rating==='watch_forgot');
     return `<div class="va-box"><small>${role(w)} · ${e(w.source_lesson)} · ${e(w.pos)}</small>
