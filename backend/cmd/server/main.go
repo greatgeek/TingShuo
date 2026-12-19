@@ -192,6 +192,8 @@ func run() error {
 			space := english.New(pool)
 			sec.Put("/me/language", space.Switch)
 			sec.Get("/english", space.Read)
+			sec.Get("/english/workspace", space.Workspace)
+			sec.Put("/english/workspace", space.Workspace)
 			sec.Get("/english/reference", space.Reference)
 			sec.Post("/english", space.Write)
 			sec.Post("/me/email/send-code", authH.SendOwn)

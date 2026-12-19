@@ -1,0 +1,432 @@
+{
+  "weak": {
+    "src": "/english/podcasts/weak.mp3",
+    "sections": [
+      0,
+      28.344,
+      83.136
+    ],
+    "tracks": [
+      {
+        "key": "weak-s0",
+        "start": 0
+      },
+      {
+        "key": "weak-s1",
+        "start": 2.976
+      },
+      {
+        "key": "weak-s2",
+        "start": 7.08
+      },
+      {
+        "key": "weak-s3",
+        "start": 10.392
+      },
+      {
+        "key": "weak-s4",
+        "start": 13.392
+      },
+      {
+        "key": "weak-s5",
+        "start": 16.464
+      },
+      {
+        "key": "weak-s6",
+        "start": 19.848
+      },
+      {
+        "key": "weak-s7",
+        "start": 24.0
+      },
+      {
+        "key": "weak-w0",
+        "start": 28.344
+      },
+      {
+        "key": "weak-x0",
+        "start": 31.416
+      },
+      {
+        "key": "weak-s0",
+        "start": 35.352
+      },
+      {
+        "key": "weak-w1",
+        "start": 39.408
+      },
+      {
+        "key": "weak-x1",
+        "start": 42.48
+      },
+      {
+        "key": "weak-s2",
+        "start": 45.936
+      },
+      {
+        "key": "weak-w2",
+        "start": 50.328
+      },
+      {
+        "key": "weak-x2",
+        "start": 53.4
+      },
+      {
+        "key": "weak-s3",
+        "start": 57.192
+      },
+      {
+        "key": "weak-w3",
+        "start": 61.272
+      },
+      {
+        "key": "weak-x3",
+        "start": 64.344
+      },
+      {
+        "key": "weak-s4",
+        "start": 68.112
+      },
+      {
+        "key": "weak-w4",
+        "start": 72.264
+      },
+      {
+        "key": "weak-x4",
+        "start": 75.336
+      },
+      {
+        "key": "weak-s4",
+        "start": 78.984
+      },
+      {
+        "key": "weak-s0",
+        "start": 83.136
+      },
+      {
+        "key": "weak-s1",
+        "start": 86.112
+      },
+      {
+        "key": "weak-s2",
+        "start": 90.216
+      },
+      {
+        "key": "weak-s3",
+        "start": 93.528
+      },
+      {
+        "key": "weak-s4",
+        "start": 96.528
+      },
+      {
+        "key": "weak-s5",
+        "start": 99.6
+      },
+      {
+        "key": "weak-s6",
+        "start": 102.984
+      },
+      {
+        "key": "weak-s7",
+        "start": 107.136
+      }
+    ]
+  },
+  "link": {
+    "src": "/english/podcasts/link.mp3",
+    "sections": [
+      0,
+      30.887999999999998,
+      91.344
+    ],
+    "tracks": [
+      {
+        "key": "link-s0",
+        "start": 0
+      },
+      {
+        "key": "link-s1",
+        "start": 4.56
+      },
+      {
+        "key": "link-s2",
+        "start": 8.4
+      },
+      {
+        "key": "link-s3",
+        "start": 12.624
+      },
+      {
+        "key": "link-s4",
+        "start": 15.456
+      },
+      {
+        "key": "link-s5",
+        "start": 18.984
+      },
+      {
+        "key": "link-s6",
+        "start": 22.296
+      },
+      {
+        "key": "link-s7",
+        "start": 26.736
+      },
+      {
+        "key": "link-w0",
+        "start": 30.888
+      },
+      {
+        "key": "link-x0",
+        "start": 33.96
+      },
+      {
+        "key": "link-s0",
+        "start": 37.56
+      },
+      {
+        "key": "link-w1",
+        "start": 43.2
+      },
+      {
+        "key": "link-x1",
+        "start": 46.272
+      },
+      {
+        "key": "link-s1",
+        "start": 50.016
+      },
+      {
+        "key": "link-w2",
+        "start": 54.936
+      },
+      {
+        "key": "link-x2",
+        "start": 58.008
+      },
+      {
+        "key": "link-s2",
+        "start": 61.992
+      },
+      {
+        "key": "link-w3",
+        "start": 67.296
+      },
+      {
+        "key": "link-x3",
+        "start": 70.368
+      },
+      {
+        "key": "link-s2",
+        "start": 73.872
+      },
+      {
+        "key": "link-w4",
+        "start": 79.176
+      },
+      {
+        "key": "link-x4",
+        "start": 82.248
+      },
+      {
+        "key": "link-s7",
+        "start": 86.112
+      },
+      {
+        "key": "link-s0",
+        "start": 91.344
+      },
+      {
+        "key": "link-s1",
+        "start": 95.904
+      },
+      {
+        "key": "link-s2",
+        "start": 99.744
+      },
+      {
+        "key": "link-s3",
+        "start": 103.968
+      },
+      {
+        "key": "link-s4",
+        "start": 106.8
+      },
+      {
+        "key": "link-s5",
+        "start": 110.328
+      },
+      {
+        "key": "link-s6",
+        "start": 113.64
+      },
+      {
+        "key": "link-s7",
+        "start": 118.08
+      }
+    ]
+  },
+  "plans": {
+    "src": "/english/podcasts/plans.mp3",
+    "sections": [
+      0,
+      44.712,
+      119.568
+    ],
+    "tracks": [
+      {
+        "key": "plans-s0",
+        "start": 0
+      },
+      {
+        "key": "plans-s1",
+        "start": 3.624
+      },
+      {
+        "key": "plans-s2",
+        "start": 8.736
+      },
+      {
+        "key": "plans-s3",
+        "start": 13.44
+      },
+      {
+        "key": "plans-s4",
+        "start": 16.752
+      },
+      {
+        "key": "plans-s5",
+        "start": 21.12
+      },
+      {
+        "key": "plans-s6",
+        "start": 25.656
+      },
+      {
+        "key": "plans-s7",
+        "start": 30.768
+      },
+      {
+        "key": "plans-s8",
+        "start": 36.624
+      },
+      {
+        "key": "plans-s9",
+        "start": 40.8
+      },
+      {
+        "key": "plans-w0",
+        "start": 44.712
+      },
+      {
+        "key": "plans-x0",
+        "start": 47.808
+      },
+      {
+        "key": "plans-s0",
+        "start": 51.408
+      },
+      {
+        "key": "plans-w1",
+        "start": 56.112
+      },
+      {
+        "key": "plans-x1",
+        "start": 59.184
+      },
+      {
+        "key": "plans-s1",
+        "start": 62.784
+      },
+      {
+        "key": "plans-w2",
+        "start": 68.976
+      },
+      {
+        "key": "plans-x2",
+        "start": 72.048
+      },
+      {
+        "key": "plans-s1",
+        "start": 76.056
+      },
+      {
+        "key": "plans-w3",
+        "start": 82.248
+      },
+      {
+        "key": "plans-x3",
+        "start": 85.32
+      },
+      {
+        "key": "plans-s2",
+        "start": 89.16
+      },
+      {
+        "key": "plans-w4",
+        "start": 94.944
+      },
+      {
+        "key": "plans-x4",
+        "start": 98.016
+      },
+      {
+        "key": "plans-s5",
+        "start": 101.976
+      },
+      {
+        "key": "plans-w5",
+        "start": 107.592
+      },
+      {
+        "key": "plans-x5",
+        "start": 110.664
+      },
+      {
+        "key": "plans-s8",
+        "start": 114.312
+      },
+      {
+        "key": "plans-s0",
+        "start": 119.568
+      },
+      {
+        "key": "plans-s1",
+        "start": 123.192
+      },
+      {
+        "key": "plans-s2",
+        "start": 128.304
+      },
+      {
+        "key": "plans-s3",
+        "start": 133.008
+      },
+      {
+        "key": "plans-s4",
+        "start": 136.32
+      },
+      {
+        "key": "plans-s5",
+        "start": 140.688
+      },
+      {
+        "key": "plans-s6",
+        "start": 145.224
+      },
+      {
+        "key": "plans-s7",
+        "start": 150.336
+      },
+      {
+        "key": "plans-s8",
+        "start": 156.192
+      },
+      {
+        "key": "plans-s9",
+        "start": 160.368
+      }
+    ]
+  }
+}

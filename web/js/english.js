@@ -18,10 +18,53 @@ const English = (()=>{
       }
     }
   };
+  // Share the existing header only while English owns the screen.
+  const header=document.querySelector('.frame > header');
+  const controls=[
+    ['nav-back','back','', '返回'],
+    ['nav-home','view','home','首页'],
+    ['nav-study','stats','','学习足迹'],
+    ['nav-dict','view','words','生词本'],
+    ['nav-knowledge','x-go','links','知识关联'],
+  ];
+  const titles=new Map();
+  function setupHeader(){
+    for(const [id,action,value,label] of controls){
+      const el=$(id);
+      if(!titles.has(el))titles.set(el,el.title);
+      el.title=label;
+      el.setAttribute('aria-label',label);
+      el.dataset.en=action;
+      el.dataset.value=value;
+    }
+    header.addEventListener('click',dispatch,true);
+  }
+  function syncHeader(){
+    const home=s.view==='home';
+    const back=$('nav-back');
+    back.classList.toggle('on',!home);
+    back.tabIndex=home?-1:0;
+    back.setAttribute('aria-hidden',String(home));
+    back.dataset.en=s.view==='detail'?'return':'back';
+    $('sc-english').classList.toggle('en-inner',!home);
+  }
+  function releaseHeader(){
+    header.removeEventListener('click',dispatch,true);
+    for(const [el,title] of titles){
+      el.title=title;
+      el.setAttribute('aria-label',title);
+      delete el.dataset.en;
+      delete el.dataset.value;
+    }
+    titles.clear();
+  }
   function draw(scroll=true){
     media.stop();
+    root.querySelectorAll('video,audio').forEach(el=>el.pause());
     root.innerHTML=EnglishViews.render(s);
-    if(scroll)root.scrollIntoView({block:'start'});
+    syncHeader();
+    EnglishPlus.painted();
+    if(scroll)window.scrollTo(0,0);
   }
   async function flush(){
     if(seconds<1)return;
@@ -30,12 +73,15 @@ const English = (()=>{
     try{await write({action:'tick',seconds:n});}
     catch{seconds=Math.min(30,seconds+n);}
   }
-  const stop=()=>{clearInterval(interval);media.stop();};
+  const stop=()=>{clearInterval(interval);media.stop();releaseHeader();};
   async function start(){
+    setupHeader();
+    syncHeader();
     document.title='听说 TingShuo · 美式听力';
     root.textContent='正在打开英语课程…';
     try{
-      await fetchState();
+      EnglishPlus.init(s,draw,handle);
+      await Promise.all([fetchState(),EnglishPlus.load(false)]);
       draw(false);
       clearInterval(interval);
       interval=setInterval(()=>{
@@ -43,10 +89,10 @@ const English = (()=>{
         if(++seconds>=15)flush();
       },1000);
     }catch{
-      root.innerHTML='<p>暂时无法加载课程，请检查本地服务和数据库迁移。</p><button data-en="retry">重试</button>';
+      root.innerHTML='<p>暂时无法加载课程，请检查本地服务和数据库迁移。</p><button class="btn accent" data-en="retry">重试</button>';
     }
   }
-  addEventListener('pagehide',()=>{stop();flush();});
+  addEventListener('pagehide',()=>{if(s.courses){stop();flush();}});
   addEventListener('pageshow',e=>{if(e.persisted&&s.courses)location.reload();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();});
   document.querySelectorAll('[data-lang]').forEach(button=>{
@@ -73,6 +119,7 @@ const English = (()=>{
     return value.toLowerCase().replace(/[’']/g,'').replace(/[^a-z0-9]+/g,' ').trim();
   }
   async function handle(action,value){
+    if(action.startsWith('x-'))return EnglishPlus.handle(action,value);
     const n=Number(value);
     const c=s.course;
     const [kind,item]=value.split(':');
@@ -99,7 +146,9 @@ const English = (()=>{
         await fetchState();
         // Leave the recording, AI answer and current scroll position intact.
         const button=root.querySelector('[data-value="'+value+'"]');
-        button.classList.toggle('chosen',!saved);
+        if(!button)return;
+        button.classList.toggle('on',!saved);
+        button.setAttribute('aria-pressed',String(!saved));
         button.textContent=(saved?'＋ ':'✓ ')+button.textContent.slice(2);
         toast(saved?'已移除':kind==='word'?'已加入生词本':kind==='favorite'?'已收藏':'已加入听力难点本');
         return;
@@ -117,10 +166,10 @@ const English = (()=>{
         break;
       }
       case 'word':
-        s.previous={view:s.view,y:window.scrollY};
+        s.previous={view:s.view,page:s.page,arg:s.arg,y:window.scrollY};
         s.view='detail';s.key=value;break;
       case 'return':
-        s.view=s.previous.view;
+        Object.assign(s,{view:s.previous.view,page:s.previous.page,arg:s.previous.arg});
         draw(false);
         window.scrollTo(0,s.previous.y);
         return;
@@ -128,9 +177,29 @@ const English = (()=>{
         await write({action:'finish',kind:'course',item:c.id,step:8,line:s.line});
         toast('完成本课，难点已保留');
         await flush();await fetchState();s.view='home';break;
+      case 'stats':
+        await handle('view','home');
+        $('en-stats').focus({preventScroll:true});
+        $('en-stats').scrollIntoView({block:'center'});
+        return;
+      case 'back':
+        if(s.view==='extra')return EnglishPlus.handle('x-back','');
+        if(s.parent){
+          const {view,page,arg,y}=s.parent;
+          s.parent=null;
+          if(view==='extra')Object.assign(s,{page,arg});
+          s.view=view;
+          draw(false);
+          window.scrollTo(0,y);
+          return;
+        }
+        return handle('view','home');
       case 'view':
         if(value==='home')await flush();
-        await fetchState();s.view=value;break;
+        await fetchState();
+        if(value==='home'){s.parent=null;EnglishPlus.reset();}
+        else if(['lesson','text','review','extra'].includes(s.view))s.parent={view:s.view,page:s.page,arg:s.arg,y:window.scrollY};
+        s.view=value;break;
       case 'open':case 'text':case 'unit':{
         s.course=s.courses.find(x=>x.id===value);
         s.answers={};s.caption=3;s.role=1;
@@ -138,6 +207,7 @@ const English = (()=>{
         const last=s.state.items.find(x=>x.kind==='course'&&x.item===value&&!x.done);
         return action==='unit'?progress(4,0):progress(last?.step??0,last?.line??0);
       }
+      case 'advance':
       case 'step':return progress(n,0);
       case 'line':return progress(s.view==='text'||[0,7].includes(s.step)?2:s.step,n);
       case 'answer':s.answers[kind]=Number(item);return draw(false);
@@ -166,14 +236,17 @@ const English = (()=>{
     draw();
   }
   root.onchange=e=>{if(e.target.id==='en-rate')media.setRate(Number(e.target.value));};
-  root.onclick=async e=>{
+  async function dispatch(e){
     const b=e.target.closest('[data-en]');
-    if(!b||saving)return;
+    if(!b)return;
+    if(e.currentTarget===header)e.stopImmediatePropagation();
+    if(saving)return;
     activeAt=Date.now();
     saving=true;
     try{await handle(b.dataset.en,b.dataset.value||'');}
     catch(err){toast(err.message||'操作失败，请重试');}
     finally{saving=false;}
-  };
+  }
+  root.onclick=dispatch;
   return {start,stop};
 })();

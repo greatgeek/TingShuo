@@ -131,9 +131,9 @@ def server(tmp, artifacts, dsn, sql, manual=False):
     with (artifacts / "migrate.log").open("w") as log:
         for cmd in ["up", "check"]:
             subprocess.run([migrate, cmd], cwd=work, env=env, check=True, stdout=log, stderr=log)
-    if sql("SELECT version FROM schema_migrations ORDER BY version").split() != list(map(str, range(1, 48))):
-        raise RuntimeError("Expected migrations 1..47")
-    print("Migrations 1..47 verified", flush=True)
+    if sql("SELECT version FROM schema_migrations ORDER BY version").split() != list(map(str, range(1, 49))):
+        raise RuntimeError("Expected migrations 1..48")
+    print("Migrations 1..48 verified", flush=True)
     sql("""
         INSERT INTO recitation_lesson(id, lesson_no, title, audio_key, duration_ms)
             VALUES ('local', 5, '駅', 'lesson', 4000);

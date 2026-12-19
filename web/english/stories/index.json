@@ -1,0 +1,95 @@
+{
+  "weak": {
+    "title": "晚餐前的购物清单",
+    "pages": [
+      {
+        "symbol": "🛍️"
+      },
+      {
+        "symbol": "🍽️"
+      },
+      {
+        "symbol": "🧀"
+      },
+      {
+        "symbol": "🏪"
+      },
+      {
+        "symbol": "🥖"
+      },
+      {
+        "symbol": "🕕"
+      },
+      {
+        "symbol": "🕖"
+      },
+      {
+        "symbol": "📞"
+      }
+    ]
+  },
+  "link": {
+    "title": "在车站找朋友",
+    "pages": [
+      {
+        "symbol": "🚆"
+      },
+      {
+        "symbol": "🏦"
+      },
+      {
+        "symbol": "🚪"
+      },
+      {
+        "symbol": "🪧"
+      },
+      {
+        "symbol": "🛤️"
+      },
+      {
+        "symbol": "⬅️"
+      },
+      {
+        "symbol": "🚙"
+      },
+      {
+        "symbol": "👋"
+      }
+    ]
+  },
+  "plans": {
+    "title": "周六见！",
+    "pages": [
+      {
+        "symbol": "🎬"
+      },
+      {
+        "symbol": "📆"
+      },
+      {
+        "symbol": "🎥"
+      },
+      {
+        "symbol": "💼"
+      },
+      {
+        "symbol": "🕘"
+      },
+      {
+        "symbol": "🍴"
+      },
+      {
+        "symbol": "🌮"
+      },
+      {
+        "symbol": "🎟️"
+      },
+      {
+        "symbol": "📱"
+      },
+      {
+        "symbol": "👋"
+      }
+    ]
+  }
+}

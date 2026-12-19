@@ -1,12 +1,16 @@
 'use strict';
 const EnglishMedia = (()=>{
   const audio = new Audio();
+  let cachedURL;
   let epoch=0, recorder, timer, replay, referenceURL, request, rate=1;
   const status = msg => { if ($('en-status')) $('en-status').textContent=msg; };
   function stopSound(){
+    window.speechSynthesis?.cancel();
     ++epoch;
     audio.onended=audio.onerror=null;
     audio.pause();
+    if(cachedURL)URL.revokeObjectURL(cachedURL);
+    cachedURL=null;
     if(recorder){
       if(recorder.state!=='inactive')recorder.stop();
       recorder.stream.getTracks().forEach(t=>t.stop());
@@ -28,7 +32,7 @@ const EnglishMedia = (()=>{
     stopSound();
     const ticket=epoch;
     let index=0;
-    function next(){
+    async function next(){
       if(ticket!==epoch)return;
       if(index===ids.length){
         if(!loop){status('播放结束');done?.();return;}
@@ -36,7 +40,13 @@ const EnglishMedia = (()=>{
       }
       const id=ids[index++];
       status((loop?'循环中':'播放中')+(ids.length>1?` · ${index} / ${ids.length}`:''));
-      audio.src=id.startsWith('blob:')?id:`/english/audio/${id}.mp3`;
+      if(cachedURL)URL.revokeObjectURL(cachedURL);
+      cachedURL=null;
+      const path=id.startsWith('blob:')?id:await EnglishCache.read(id);
+      const cached=path!==id&&path.startsWith('blob:');
+      if(ticket!==epoch){if(cached)URL.revokeObjectURL(path);return;}
+      if(cached)cachedURL=path;
+      audio.src=path;
       audio.playbackRate=rate;
       audio.onended=next;
       audio.onerror=()=>status('音频加载失败，请检查本地课程音频');
