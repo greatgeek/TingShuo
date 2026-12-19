@@ -12,7 +12,7 @@ window.VocabAnim = (() => {
   const modes = {story:'追剧', review:'复习', test:'测试'};
   const title = ep => `${e(ep.lesson_title)} · 第${e(ep.episode_no)}集`;
   const role = w => w.role === 'new' ? '新词' : '旧词';
-  const cover = ep => `<img class="va-cover" src="${url(ep.cover)}" alt="">`;
+  const cover = ep => `<img class="va-cover" src="${url(ep.cover)}" alt="" loading="lazy" decoding="async">`;
   const info = ep => {
     const n = ep.words.filter(w => w.role === 'new').length;
     return `${n} 个新词 · ${ep.words.length-n} 个旧词 · 约 ${Math.round(ep.duration)} 秒`;
