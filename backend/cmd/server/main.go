@@ -20,6 +20,7 @@ import (
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
 	"github.com/greatgeek/TingShuo/backend/internal/dev"
 	"github.com/greatgeek/TingShuo/backend/internal/dict"
+	"github.com/greatgeek/TingShuo/backend/internal/english"
 	"github.com/greatgeek/TingShuo/backend/internal/favorite"
 	"github.com/greatgeek/TingShuo/backend/internal/game"
 	"github.com/greatgeek/TingShuo/backend/internal/generate"
@@ -188,6 +189,11 @@ func run() error {
 		api.Group(func(sec chi.Router) {
 			sec.Use(authH.Middleware)
 			sec.Get("/me", userH.Me)
+			space := english.New(pool)
+			sec.Put("/me/language", space.Switch)
+			sec.Get("/english", space.Read)
+			sec.Get("/english/reference", space.Reference)
+			sec.Post("/english", space.Write)
 			sec.Post("/me/email/send-code", authH.SendOwn)
 			sec.Post("/me/email/verify", authH.Verify)
 			sec.Put("/me", userH.Update)

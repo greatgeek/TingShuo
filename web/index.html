@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="css/grammar-cards.css">
 <link rel="stylesheet" href="css/vocab-anim.css">
 <link rel="stylesheet" href="css/l16pod.css">
+<link rel="stylesheet" href="css/english.css">
 </head>
 <body>
 <div class="frame">
@@ -90,7 +91,12 @@
   </section>
 
   <!-- 首页/状态 -->
+  <section class="screen" id="sc-english">
+    <div class="lang-tabs"><button data-lang="ja">日语</button><button aria-pressed="true">英语</button></div>
+    <div id="en-root" lang="zh-CN"></div>
+  </section>
   <section class="screen" id="sc-home">
+    <div class="lang-tabs"><button aria-pressed="true">日语</button><button data-lang="en">英语</button></div>
     <div class="card" id="email-reminder" hidden>
       <p id="verify-status" role="status"></p>
       <div class="auth-row">
@@ -1237,6 +1243,9 @@
 <script src="js/core/audio.js"></script>
 <script src="js/l16pod.js"></script>
 <script src="js/grammar-cards.js"></script>
+<script src="js/english-media.js"></script>
+<script src="js/english-views.js"></script>
+<script src="js/english.js"></script>
 <script src="js/app.js"></script>
 <script src="js/vocab-anim.js"></script>
 <script src="js/game.js"></script>

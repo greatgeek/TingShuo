@@ -1,0 +1,35 @@
+.lang-tabs {display:flex; margin:0 auto 16px; background:#e7e6dc; padding:4px; border-radius:14px; max-width:340px}
+.lang-tabs button {flex:1; border:0; background:transparent; color:#48605b; font:inherit; cursor:pointer; padding:9px; border-radius:11px}
+.lang-tabs [aria-pressed=true] {background:white; color:#12584d; box-shadow:0 1px 4px #293b3320; font-weight:700}
+body:has(#sc-english.on) header .hdr-side:first-child {visibility:hidden}
+
+#sc-english {max-width:820px; margin:auto; width:100%; min-width:0}
+#en-root {line-height:1.65; overflow-wrap:anywhere; scroll-margin-top:70px}
+#en-root button,#en-root select {background:var(--surface);color:var(--jade);font:inherit;font-size:14px;min-height:42px;border:1px solid var(--line-strong);border-radius:12px;cursor:pointer;padding:8px 14px}
+#en-root button:hover {border-color:var(--jade)}
+#en-root .chosen {background:var(--jade);color:white;border-color:var(--jade)}
+#en-root button:disabled {opacity:.43;cursor:default}
+.en-card,.en-hero {background:var(--surface);border:1px solid var(--line);padding:clamp(14px,3vw,28px);border-radius:20px;margin:14px 0;box-shadow:var(--shadow-sm)}
+.en-hero {background:radial-gradient(ellipse at right top,#446f5d,#173f37 75%);color:#fffaf1}
+#en-root .en-hero p,#en-root .en-hero small {color:#ebe4d7}
+#en-root .en-hero h2 {color:white;font-size:clamp(24px,4vw,34px);margin:10px 0}
+#en-root .en-hero button {background:#fbe5bc;color:#3a3222;border:0;font-weight:700;min-width:170px}
+#en-root p {margin:8px 0;color:var(--ink2)}
+#en-root h2,#en-root h3 {font-family:var(--serif);margin:12px 0;line-height:1.4}
+#en-root [lang=en]{font-family:Georgia,serif}
+#en-root h3[lang=en]{font-size:clamp(22px,4vw,30px)}
+#en-root small {color:var(--jade);font-size:12px;font-weight:bold;letter-spacing:.08em}
+.en-row,.en-next,.en-tabs {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+.en-next {justify-content:space-between}
+.en-unit {padding:15px 0;border-top:1px dashed var(--line-strong)}
+.en-unit:first-child {border:0}
+.en-unit:last-child {padding-bottom:0}
+.en-note {background:var(--jade-soft);border-radius:12px;padding:12px;color:var(--jade);font-size:14px}
+.en-steps {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:8px}
+#en-root .en-steps button {padding:6px 1px;font-size:13px}
+#en-root summary {color:var(--accent);cursor:pointer;padding:10px 0}
+#en-root input,#en-root textarea {display:block;padding:12px;margin:12px 0;background:white;border:1px solid var(--line-strong);border-radius:10px;font:inherit;box-sizing:border-box;width:100%;font-size:16px}
+#en-root textarea {min-height:100px}
+#en-status:not(:empty) {position:sticky;top:8px;background:#f1e6cd;color:#564627;padding:6px 12px;border-radius:10px;z-index:3}
+#en-answer {white-space:pre-wrap}
+@media(max-width:500px){#en-root button{padding:8px 10px}.en-row{gap:6px}.en-row strong{font-size:14px}}

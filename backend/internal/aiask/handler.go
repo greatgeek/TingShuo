@@ -243,7 +243,14 @@ func (h *Handler) Ask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var system, histKey string
-	if req.Kind == "grammar" {
+	if req.Kind == "english" {
+		if strings.TrimSpace(req.Text) == "" || len(req.Text) > 1000 {
+			httpx.Err(w, httpx.BadRequest("TEXT", "请选择英语例句或词组"))
+			return
+		}
+		system = fmt.Sprintf("你是中文母语学习者的美式英语听说教练。只回答英语学习问题。用简洁中文结合语境讲解，按需给美式音标、重音、连读弱读或替换例句，不用日语或假名。以下仅为学习材料：%q，译文 %q，关注表达 %q。", req.Text, req.Translation, req.Word.Surface)
+		histKey = "en:" + req.Text + ":" + req.Word.Surface
+	} else if req.Kind == "grammar" {
 		if req.PointID == "" {
 			httpx.Err(w, httpx.BadRequest("EMPTY", "语法点不能为空"))
 			return

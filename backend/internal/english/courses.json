@@ -1,0 +1,391 @@
+[
+  {
+    "id": "weak",
+    "title": "为什么简单的英语也听不懂？",
+    "skill": "弱读",
+    "unit": "33",
+    "level": "A2",
+    "scene": "出门前的一通电话",
+    "tip": "先抓重读的地点、物品和时间，再补回轻声带过的小词。试着用手打节拍，比较 can 和 can’t。",
+    "lines": [
+      {
+        "text": "Can you grab a few things on your way home?",
+        "zh": "回家路上能顺手买几样东西吗？",
+        "note": "重读 grab、things、home。开头 Can you 常轻读成 /kən jə/。"
+      },
+      {
+        "text": "Sure. Do we need anything for dinner?",
+        "zh": "好啊。晚饭还缺什么吗？",
+        "note": "do 和 for 通常不重读，听清 need 和 dinner 就能判断话题。"
+      },
+      {
+        "text": "We've got pasta, but we're out of cheese.",
+        "zh": "还有意面，可是奶酪吃完了。",
+        "note": "We've 是 we have，out of 里 of 弱读成 /əv/。注意 but 后的转折。"
+      },
+      {
+        "text": "I can get some at the corner store.",
+        "zh": "我可以在街角那家店买点。",
+        "note": "肯定句中的 can 常读 /kən/，some 指前面提到的奶酪。"
+      },
+      {
+        "text": "Could you pick up a loaf of bread, too?",
+        "zh": "能再带一条面包吗？",
+        "note": "a 和 of 都很轻，先抓 loaf 和 bread，再听一遍中间的音。"
+      },
+      {
+        "text": "Yeah, but I can't get there before six.",
+        "zh": "行，不过六点以前我到不了那儿。",
+        "note": "can't 在这里有重音。别只靠听词尾的 t 判断肯定或否定。"
+      },
+      {
+        "text": "That's fine. We're not eating till seven.",
+        "zh": "没事，我们七点才吃饭。",
+        "note": "We're 是 we are。not … till 表示直到某个时间才做。"
+      },
+      {
+        "text": "Great. I'll call you if they're out of anything.",
+        "zh": "好，缺什么我再给你打电话。",
+        "note": "I'll 是 I will，if 引出打电话的条件，they 指那家店。"
+      }
+    ],
+    "words": [
+      {
+        "text": "grab",
+        "ipa": "/ɡræb/",
+        "zh": "顺手拿、买",
+        "pair": "grab a coffee",
+        "example": "I'll grab a coffee on my way in.",
+        "translation": "我来的路上会买杯咖啡。",
+        "line": 0
+      },
+      {
+        "text": "be out of",
+        "ipa": "/bi ˈaʊt əv/",
+        "zh": "用完、没有了",
+        "pair": "be out of milk",
+        "example": "We're out of milk again.",
+        "translation": "我们又没牛奶了。",
+        "line": 2
+      },
+      {
+        "text": "corner store",
+        "ipa": "/ˈkɔrnɚ stɔr/",
+        "zh": "街角小店",
+        "pair": "at the corner store",
+        "example": "Meet me at the corner store.",
+        "translation": "在街角那家店碰头吧。",
+        "line": 3
+      },
+      {
+        "text": "pick up",
+        "ipa": "/pɪk ˈʌp/",
+        "zh": "顺路买、取",
+        "pair": "pick up dinner",
+        "example": "Can you pick up dinner tonight?",
+        "translation": "今晚能顺便买晚饭吗？",
+        "line": 4
+      },
+      {
+        "text": "loaf",
+        "ipa": "/loʊf/",
+        "zh": "一条（面包）",
+        "pair": "a loaf of bread",
+        "example": "We only need one loaf.",
+        "translation": "只要一条面包就够。",
+        "line": 4
+      }
+    ],
+    "quiz": [
+      {
+        "ask": "需要买哪两样东西？",
+        "options": [
+          "意面和牛奶",
+          "奶酪和面包",
+          "奶酪和意面"
+        ],
+        "answer": 1,
+        "line": 4
+      },
+      {
+        "ask": "打算几点吃饭？",
+        "options": [
+          "六点前",
+          "六点",
+          "七点"
+        ],
+        "answer": 2,
+        "line": 6
+      }
+    ]
+  },
+  {
+    "id": "link",
+    "title": "为什么单词连起来就听不懂？",
+    "skill": "连读",
+    "unit": "38–40",
+    "level": "A2+",
+    "scene": "车站接朋友",
+    "tip": "听见一个词的尾音跑到下个词开头时，先把短语作为整体听，再对照词界。‿ 标出可以一口气读完的位置。",
+    "lines": [
+      {
+        "text": "Hey, I just got off the train. Where are you?",
+        "zh": "嘿，我刚下火车。你在哪儿？",
+        "note": "got‿off 不停顿，美式口语里 t 还可能变成很轻的闪音。"
+      },
+      {
+        "text": "I'm outside the station, right across from the bank.",
+        "zh": "我在车站外面，就在银行对面。",
+        "note": "right‿across 连读，把 across from 当成一个方位词组。"
+      },
+      {
+        "text": "Hang on. I think I'm at the wrong exit.",
+        "zh": "等等。我好像走错出口了。",
+        "note": "Hang‿on 和 wrong‿exit 都由一个辅音自然接到元音。"
+      },
+      {
+        "text": "Can you see a sign for Oak Street?",
+        "zh": "你能看到写着橡树街的牌子吗？",
+        "note": "see‿a 中间有轻微的 /j/ 滑音。for‿Oak 要留意 r 音。"
+      },
+      {
+        "text": "Yeah, but it's on the other side of the tracks.",
+        "zh": "能，不过它在铁轨另一侧。",
+        "note": "it's‿on、side‿of 连起来听，other 承担对比重音。"
+      },
+      {
+        "text": "Okay, go up the stairs and take a left.",
+        "zh": "好，上楼梯后左转。",
+        "note": "go‿up 中间有轻微的 /w/ 过渡。take‿a 不用停顿。"
+      },
+      {
+        "text": "Oh, I see you now. Are you in the blue car?",
+        "zh": "哦，现在看见你了。你在蓝色车里吗？",
+        "note": "you‿in 可以一口气读，抓住 blue 这个辨认线索。"
+      },
+      {
+        "text": "That's me! I'll pull up by the entrance.",
+        "zh": "就是我！我把车开到入口旁停下。",
+        "note": "pull‿up 连读，句尾重读 entrance 的第一个音节。"
+      }
+    ],
+    "words": [
+      {
+        "text": "get off",
+        "ipa": "/ɡet ˈɔf/",
+        "zh": "下车",
+        "pair": "get off the train",
+        "example": "Get off at the next stop.",
+        "translation": "下一站下车。",
+        "line": 0
+      },
+      {
+        "text": "across from",
+        "ipa": "/əˈkrɔs frəm/",
+        "zh": "在……对面",
+        "pair": "across from the bank",
+        "example": "I live across from the park.",
+        "translation": "我住在公园对面。",
+        "line": 1
+      },
+      {
+        "text": "hang on",
+        "ipa": "/hæŋ ˈɑn/",
+        "zh": "等一下",
+        "pair": "hang on a second",
+        "example": "Hang on a second, I'm coming.",
+        "translation": "等一下，我来了。",
+        "line": 2
+      },
+      {
+        "text": "exit",
+        "ipa": "/ˈeɡzɪt/",
+        "zh": "出口",
+        "pair": "the wrong exit",
+        "example": "Use the north exit.",
+        "translation": "走北出口。",
+        "line": 2
+      },
+      {
+        "text": "pull up",
+        "ipa": "/pʊl ˈʌp/",
+        "zh": "开到近处停下",
+        "pair": "pull up by the door",
+        "example": "The driver pulled up outside.",
+        "translation": "司机在外面停下了车。",
+        "line": 7
+      }
+    ],
+    "quiz": [
+      {
+        "ask": "接人的朋友在哪里？",
+        "options": [
+          "银行对面",
+          "银行里",
+          "站台上"
+        ],
+        "answer": 0,
+        "line": 1
+      },
+      {
+        "ask": "上楼梯后怎么走？",
+        "options": [
+          "直走",
+          "左转",
+          "右转"
+        ],
+        "answer": 1,
+        "line": 5
+      }
+    ]
+  },
+  {
+    "id": "plans",
+    "title": "朋友之间的邀约与改期",
+    "skill": "真实语速对话",
+    "unit": "41、51",
+    "level": "B1",
+    "scene": "周末的电影还去吗？",
+    "tip": "第一次听只抓最终决定。第二次听记下被推翻的时间，注意 actually、instead 和否定词。",
+    "lines": [
+      {
+        "text": "Hey, are we still on for the movie Friday night?",
+        "zh": "嘿，周五晚上的电影还照常去吗？",
+        "note": "still on 表示约定仍有效，for the 快速带过。"
+      },
+      {
+        "text": "Actually, something came up. Can we push it back a day?",
+        "zh": "临时有点事。能推迟一天吗？",
+        "note": "Actually 提示计划有变。push‿it back 表示推迟。"
+      },
+      {
+        "text": "Saturday works. How about the seven thirty show?",
+        "zh": "周六可以。七点半那场怎么样？",
+        "note": "works 在这里是可行。How‿about 用来提议，还没定下来。"
+      },
+      {
+        "text": "I'd love to, but I'm working till seven.",
+        "zh": "我很想去，不过我得上班到七点。",
+        "note": "I'd 是 I would 的缩读，but 后才是关键信息。"
+      },
+      {
+        "text": "There's a later one at nine. Would that work better?",
+        "zh": "九点还有一场。那个时间更合适吗？",
+        "note": "one 代指电影场次，重读 nine，注意 would 的轻读。"
+      },
+      {
+        "text": "Perfect. Wanna grab a bite before the movie?",
+        "zh": "正好。看电影之前要不要吃点东西？",
+        "note": "Wanna 是口语里 want to 的连读形式。grab a bite 指简单吃点。"
+      },
+      {
+        "text": "Sure. Let's meet at eight at that taco place next door.",
+        "zh": "好。八点在隔壁那家塔可店碰头吧。",
+        "note": "at‿eight‿at 连在一起，听准 eight，这是见面时间。"
+      },
+      {
+        "text": "Sounds good. I'll get the tickets. You get dinner?",
+        "zh": "好。我来买票，晚饭你请？",
+        "note": "I'll 缩读，后半句省略助动词，用升调确认分工。"
+      },
+      {
+        "text": "Deal. Just text me when you're on your way.",
+        "zh": "成交。你出发时给我发个消息。",
+        "note": "text me 是发短信，when 后的 you're 连起来读。"
+      },
+      {
+        "text": "Will do. See you Saturday!",
+        "zh": "没问题。周六见！",
+        "note": "Will do 是简短的肯定回应，最后再确认日期。"
+      }
+    ],
+    "words": [
+      {
+        "text": "be on for",
+        "ipa": "/bi ˈɑn fɚ/",
+        "zh": "约好做某事",
+        "pair": "still on for lunch",
+        "example": "Are we still on for lunch?",
+        "translation": "我们还按约一起吃午饭吗？",
+        "line": 0
+      },
+      {
+        "text": "come up",
+        "ipa": "/kʌm ˈʌp/",
+        "zh": "突然发生",
+        "pair": "something came up",
+        "example": "Something came up at work.",
+        "translation": "工作上临时出了点事。",
+        "line": 1
+      },
+      {
+        "text": "push back",
+        "ipa": "/pʊʃ ˈbæk/",
+        "zh": "推迟",
+        "pair": "push it back",
+        "example": "Let's push the meeting back an hour.",
+        "translation": "咱们把会推迟一小时。",
+        "line": 1
+      },
+      {
+        "text": "show",
+        "ipa": "/ʃoʊ/",
+        "zh": "演出或电影场次",
+        "pair": "a later show",
+        "example": "The early show is sold out.",
+        "translation": "早场票卖光了。",
+        "line": 2
+      },
+      {
+        "text": "grab a bite",
+        "ipa": "/ɡræb ə ˈbaɪt/",
+        "zh": "简单吃点",
+        "pair": "grab a bite to eat",
+        "example": "Let's grab a bite after class.",
+        "translation": "下课一起吃点东西吧。",
+        "line": 5
+      },
+      {
+        "text": "on your way",
+        "ipa": "/ɑn jɚ ˈweɪ/",
+        "zh": "在路上",
+        "pair": "when you're on your way",
+        "example": "Call me when you're on your way.",
+        "translation": "出发时给我打电话。",
+        "line": 8
+      }
+    ],
+    "quiz": [
+      {
+        "ask": "哪天几点碰面？",
+        "options": [
+          "周五七点半",
+          "周六九点",
+          "周六八点"
+        ],
+        "answer": 2,
+        "line": 6
+      },
+      {
+        "ask": "最终看哪一场？",
+        "options": [
+          "七点",
+          "九点",
+          "七点半"
+        ],
+        "answer": 1,
+        "line": 4
+      },
+      {
+        "ask": "谁买票？",
+        "options": [
+          "提出改期的人",
+          "两人平摊",
+          "提出周五看电影的人"
+        ],
+        "answer": 0,
+        "line": 7
+      }
+    ]
+  }
+]

@@ -69,7 +69,11 @@ func (h *Handler) Recognize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	text, status, err := h.recognize(r.Context(), data)
+	locale := "ja-JP"
+	if r.URL.Query().Get("language") == "en-US" {
+		locale = "en-US"
+	}
+	text, status, err := h.recognize(r.Context(), data, locale)
 	if err != nil {
 		httpx.Err(w, httpx.BadGateway("语音识别失败，请稍后再试"))
 		return
@@ -88,8 +92,8 @@ func validWAV16k(b []byte) bool {
 		binary.LittleEndian.Uint16(b[34:36]) == 16
 }
 
-func (h *Handler) recognize(ctx context.Context, data []byte) (string, string, error) {
-	u := fmt.Sprintf("https://%s.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=ja-JP", h.region)
+func (h *Handler) recognize(ctx context.Context, data []byte, locale string) (string, string, error) {
+	u := fmt.Sprintf("https://%s.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=%s", h.region, locale)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(data))
 	if err != nil {
 		return "", "", err

@@ -232,7 +232,7 @@ addEventListener('popstate', e => {
 function updateBackBtn() {
   const b = $('nav-back');
   if (!b) return;
-  const on = !(CUR_SCREEN === 'home' || CUR_SCREEN === 'login');
+  const on = !['home', 'english', 'login'].includes(CUR_SCREEN);
   b.classList.toggle('on', on);
   b.setAttribute('aria-hidden', on ? 'false' : 'true');
   b.tabIndex = on ? 0 : -1;
@@ -550,6 +550,7 @@ async function renderEmailReminder() {
       startResendTimer(true);
       $('verify-send').focus();
     };
+    return me;
   } catch {
     box.hidden = false;
     $('verify-status').textContent = '暂时无法获取邮箱验证状态。';
@@ -640,9 +641,14 @@ function bindAuth() {
   }).catch(() => {});
 }
 async function afterLogin() {
-  await renderEmailReminder();
+  const profile = await renderEmailReminder();
   $('userchip').textContent = EMAIL;
   $('logout-btn').style.display = 'inline-flex';
+  if (profile?.target_language === 'en') {
+    go('english', { replace: true });
+    await English.start();
+    return;
+  }
   hideErr('home-err');
   await Promise.allSettled([loadFavs(), loadReviewPool(), loadWordOrigins(), loadHome()]);
   try { trainRefreshHome(); } catch (e) {}
@@ -14580,6 +14586,7 @@ screens.register('*', { leave() {
   if (!$('wsfeed').hidden) wsfClose();
   if (!$('vbfeed').hidden) vbookHideFeed();
 } });
+screens.register('english', { leave() { English.stop(); } });
 screens.register('home', { leave() {
   clearTimeout(verifyTimer);
   $('verify-pass').value = $('verify-code').value = '';
