@@ -192,6 +192,26 @@ func TestLesson11Bundle(t *testing.T) {
 	checkLessonBundle(t, 11, 30, expected)
 }
 
+func TestLesson12Bundle(t *testing.T) {
+	expected := expectedSurfaces(t, 72,
+		"スラムダンク よく 横 訳 学習 漫画 特に 神奈川県 湘南 出身 大好き 舞台 バスケットボール サッカー テニス できます 実は キャプテン翼 王子様 さすが ファン",         // 会话用单词
+		"下手 嫌い 得意 苦手 わかります 辛い 話 スポーツ クラス 寿司 運動会 中止 マスク 外出 必要 詳しい 冷たい テレビ 音 大変 非常に スピード 速い 忘年会 三つ星 サービス", // 语法解释用单词
+		"運転 怖い ピアノ バイオリン 涼しい 商品 人気 桜 味 初めて ほうれん草 野菜 水泳 年末 晴れ 渋谷 カレー ビーフ ノート 講義 作文 ドイツ語",                 // 习题用单词
+		"全然OKです お上手 お上手ですね", // 表达扩展用单词
+	)
+	checkLessonBundle(t, 12, 24, expected)
+}
+
+func TestLesson13Bundle(t *testing.T) {
+	expected := expectedSurfaces(t, 70,
+		"忘れ物 ご飯 朝 アルバイト 夜 部活 もう すぐ やばい 行ってきます 傘 玄関 細長い オレンジ色 今朝 行きます 遠い お借りします 行ってらっしゃい",       // 会话用单词
+		"毎朝 帰ります 大阪 夜中 博物館 引き出し 重要 理由 何回 トレーニング 成績 発表 テスト 内容 今月 有名 研究所 時間 たこ焼き 火事 そろそろ",        // 语法解释用单词
+		"テーブル 上 おかしい 夏休み ところ 海 デパート 買います 探します 質問 庭 後ろ トイレ ポスト 箱 ピザ 終電 コート 風 強い ネクタイ 一着 椅子 向こう", // 习题用单词
+		"本当に 火事だ おいしいね はーい ただいま お帰りなさい", // 表达扩展用单词
+	)
+	checkLessonBundle(t, 13, 24, expected)
+}
+
 func TestLesson16Bundle(t *testing.T) {
 	expected := map[string]string{
 		"サークル": "サークル", "ウェブサイト": "ウェブサイト", "申し込み": "もうしこみ", "当選": "とうせん", "花見": "はなみ", "仲間": "なかま",
@@ -268,7 +288,7 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 			t.Fatalf("missing asset %s", name)
 		}
 	}
-	if m.Version != 1 || len(eps) != 223 || len(eps) != len(m.Episodes) {
+	if m.Version != 1 || len(eps) != 271 || len(eps) != len(m.Episodes) {
 		t.Fatalf("unexpected manifest: version %d, %d episodes", m.Version, len(m.Episodes))
 	}
 	rawCounts, err := os.ReadFile(filepath.Join(root, "lessons.json"))
@@ -296,7 +316,7 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 		}
 		actual[fmt.Sprint(a.Lesson)]++
 	}
-	if totalWords != 1115 || totalCues != 4460 || batchWords != 255 || batchCues != 1020 {
+	if totalWords != 1355 || totalCues != 5420 || batchWords != 255 || batchCues != 1020 {
 		t.Fatalf("manifest: %d words, %d cues; lessons 6+7: %d words, %d cues", totalWords, totalCues, batchWords, batchCues)
 	}
 	if !maps.Equal(counts, actual) || actual[fmt.Sprint(lesson)] != count {
@@ -358,7 +378,7 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 		switch {
 		case lesson == 5 && a.Number == 1:
 			wantNew = 5
-		case lesson == 6 && a.Number == 23, lesson == 8 && a.Number == 31:
+		case lesson == 6 && a.Number == 23, lesson == 8 && a.Number == 31, lesson == 13 && a.Number == 24:
 			wantNew = 1
 		case lesson == 7 && a.Number == 28, lesson == 9 && a.Number == 32,
 			lesson == 10 && a.Number == 28, lesson == 11 && a.Number == 30, lesson == 16 && a.Number == 23:
