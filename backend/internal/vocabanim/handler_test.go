@@ -3,6 +3,7 @@ package vocabanim
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -65,56 +66,26 @@ func TestDaily(t *testing.T) {
 	}
 }
 
-// 对仓库随附的第16课全部 23 集再做一次跨文件检查，避免更新清单后播放器指向不存在的片段。
+func TestLesson5Bundle(t *testing.T) {
+	// 第5课本地词库按四类导出的去重词面。空读音表示仅核对词面。
+	expected := map[string]string{}
+	for _, group := range []string{
+		"あのう 李由加 さん 初めまして 中村絵里 こんにちは よろしく お願いします 新入生 はい 一年生 私 二年生 じゃ 先輩 おはようございます 皆 紹介します 中国 から 来ました どうぞ 方 ジョージ アメリカ人 経済 そう 三年生",             // 会话用单词
+		"山田 中国人 日本人 学生 佐藤 会社員 イギリス人 いいえ 先生 どなた あの方 何 社員 社長 留学生 イタリア人 デザイナー 大学院 彼 彼女",                                                         // 语法解释用单词
+		"東京 理工学部 僕 友達 法学部 韓国 何年生 後輩 韓国人 大学院生 彼氏 大学生 お母 銀行員 高校生 男の子 お兄 株式会社 東京大学 イタリア語 教師 公務員",                                                // 习题用单词
+		"こんばんは 〜さん 〜さんです どなたですか はい、そうです はい、何ですか はじめまして 私は〜です 私は〜と申します 私は中国から来ました 私は経済学部の新入生です よろしくお願いします よろしくお願いいたします こちらこそ こちらは〜さんです そうですか", // 表达扩展用单词
+	} {
+		for _, surface := range strings.Fields(group) {
+			expected[surface] = ""
+		}
+	}
+	if len(expected) != 86 {
+		t.Fatalf("expected 86 new words, got %d", len(expected))
+	}
+	checkLessonBundle(t, 5, 28, expected)
+}
+
 func TestLesson16Bundle(t *testing.T) {
-	root := "../../../web/vocab-animation"
-	raw, err := os.ReadFile(filepath.Join(root, "index.json"))
-	if os.IsNotExist(err) {
-		t.Skip("web assets unavailable in backend-only checkout")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	eps, err := parse(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m struct {
-		Version  int
-		Episodes []struct {
-			Lesson                   int `json:"lesson_no"`
-			Number                   int `json:"episode_no"`
-			ID, Video, Poster, Cover string
-			Words                    []struct {
-				Key, Surface, Reading, Role, Poster, Audio string
-				Source                                     string  `json:"source_lesson"`
-				Story                                      string  `json:"story_clip"`
-				Test                                       string  `json:"test_clip"`
-				Start                                      float64 `json:"clip_start"`
-				End                                        float64 `json:"clip_end"`
-			}
-			Cues []struct {
-				Start, End float64
-				JP         string
-				Tokens     []struct{ S string }
-			}
-		}
-	}
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatal(err)
-	}
-	check := func(name string) {
-		if !filepath.IsLocal(name) || strings.Contains(name, ":") {
-			t.Fatalf("invalid asset %q", name)
-		}
-		stat, err := os.Stat(filepath.Join(root, name))
-		if err != nil || stat.IsDir() || stat.Size() == 0 {
-			t.Fatalf("missing asset %s", name)
-		}
-	}
-	if m.Version != 1 || len(m.Episodes) != 23 || len(eps) != 23 {
-		t.Fatalf("unexpected lesson 16 bundle: version %d, %d episodes", m.Version, len(m.Episodes))
-	}
 	expected := map[string]string{
 		"サークル": "サークル", "ウェブサイト": "ウェブサイト", "申し込み": "もうしこみ", "当選": "とうせん", "花見": "はなみ", "仲間": "なかま",
 		"たち": "たち", "講演会": "こうえんかい", "参加": "さんか", "届く": "とどく", "始まる": "はじまる", "出発": "しゅっぱつ",
@@ -140,10 +111,89 @@ func TestLesson16Bundle(t *testing.T) {
 	if len(expected) != 68 {
 		t.Fatalf("expected 68 new words, got %d", len(expected))
 	}
+	checkLessonBundle(t, 16, 23, expected)
+}
+
+func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]string) {
+	t.Helper()
+	root := "../../../web/vocab-animation"
+	raw, err := os.ReadFile(filepath.Join(root, "index.json"))
+	if os.IsNotExist(err) {
+		t.Skip("web assets unavailable in backend-only checkout")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	eps, err := parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Version  int
+		Episodes []struct {
+			Lesson                   int `json:"lesson_no"`
+			Number                   int `json:"episode_no"`
+			ID, Video, Poster, Cover string
+			Words                    []struct {
+				Key, Surface, Reading, Role, Poster, Audio, Example string
+				Source                                              string  `json:"source_lesson"`
+				Story                                               string  `json:"story_clip"`
+				Test                                                string  `json:"test_clip"`
+				Start                                               float64 `json:"clip_start"`
+				End                                                 float64 `json:"clip_end"`
+			}
+			Cues []struct {
+				Start, End float64
+				JP, Kana   string
+				Tokens     []struct{ S, R string }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string) {
+		if !filepath.IsLocal(name) || strings.Contains(name, ":") {
+			t.Fatalf("invalid asset %q", name)
+		}
+		stat, err := os.Stat(filepath.Join(root, name))
+		if err != nil || stat.IsDir() || stat.Size() == 0 {
+			t.Fatalf("missing asset %s", name)
+		}
+	}
+	if m.Version != 1 || len(eps) != len(m.Episodes) {
+		t.Fatalf("unexpected manifest: version %d, %d episodes", m.Version, len(m.Episodes))
+	}
+	rawCounts, err := os.ReadFile(filepath.Join(root, "lessons.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var counts map[string]int
+	if err := json.Unmarshal(rawCounts, &counts); err != nil {
+		t.Fatal(err)
+	}
+	actual := map[string]int{}
+	last := 0
+	for _, a := range m.Episodes {
+		if a.Lesson < last || a.Lesson <= 0 {
+			t.Fatalf("out of order: %s", a.ID)
+		}
+		last = a.Lesson
+		actual[fmt.Sprint(a.Lesson)]++
+	}
+	if !maps.Equal(counts, actual) || actual[fmt.Sprint(lesson)] != count {
+		t.Fatalf("lessons.json %v, manifest %v, want %d episodes for lesson %d", counts, actual, count, lesson)
+	}
 	keys := map[string]bool{}
-	for i, a := range m.Episodes {
-		if a.Lesson != 16 || a.Number != i+1 || a.ID != fmt.Sprintf("l16-ep%02d", i+1) {
-			t.Fatalf("episode %d out of order: %s", i+1, a.ID)
+	number := 0
+
+	for _, a := range m.Episodes {
+		if a.Lesson != lesson {
+			continue
+		}
+		number++
+		if a.Number != number || a.ID != fmt.Sprintf("l%02d-ep%02d", lesson, number) {
+			t.Fatalf("episode %d out of order: %s", number, a.ID)
 		}
 		length := eps[a.ID].Duration
 		if length != 66.4 || len(a.Words) != 5 {
@@ -161,7 +211,7 @@ func TestLesson16Bundle(t *testing.T) {
 			}
 			seen[w.Surface], keys[w.Key] = true, true
 			if w.Role == "new" {
-				if reading, ok := expected[w.Surface]; !ok || reading != w.Reading || w.Source != "第16课" {
+				if reading, ok := expected[w.Surface]; !ok || (reading != "" && reading != w.Reading) || w.Source != fmt.Sprintf("第%d课", lesson) {
 					t.Fatalf("%s: duplicate or invalid new word %s (%s)", a.ID, w.Surface, w.Reading)
 				}
 				delete(expected, w.Surface)
@@ -178,7 +228,9 @@ func TestLesson16Bundle(t *testing.T) {
 			check(w.Poster)
 		}
 		wantNew := 3
-		if a.Number == 23 {
+		if lesson == 5 && a.Number == 1 {
+			wantNew = 5
+		} else if lesson == 16 && a.Number == 23 {
 			wantNew = 2
 		}
 		if roles["new"] != wantNew || roles["review"] != 5-wantNew || len(a.Cues) != 20 {
@@ -187,22 +239,26 @@ func TestLesson16Bundle(t *testing.T) {
 		end = 0
 		for j, c := range a.Cues {
 			w := a.Words[j/4]
-			if c.Start < w.Start || c.End > w.End || c.JP == "" || ((j%4 == 1 || j%4 == 2) && c.JP != w.Surface) || (j%4 == 3 && c.JP != a.Cues[j-3].JP) {
+			if c.Start < w.Start || c.End > w.End || c.JP == "" || (j%4 == 0 && c.JP != w.Example) || ((j%4 == 1 || j%4 == 2) && c.JP != w.Surface) || (j%4 == 3 && c.JP != a.Cues[j-3].JP) {
 				t.Fatalf("%s: unexpected cue %d: %s", a.ID, j, c.JP)
 			}
 
-			var jp string
+			var jp, kana string
 			for _, tok := range c.Tokens {
+				if tok.S == "" || tok.R == "" {
+					t.Fatalf("%s: incomplete token in cue %d", a.ID, j)
+				}
 				jp += tok.S
+				kana += tok.R
 			}
-			if c.Start < end || c.End <= c.Start || c.End > length || jp != c.JP {
+			if c.Start < end || c.End <= c.Start || c.End > length || jp != c.JP || kana != c.Kana {
 				t.Fatal(c)
 			}
 			end = c.End
 		}
 	}
-	if len(keys) != 115 {
-		t.Fatalf("expected 115 unique word keys, got %d", len(keys))
+	if len(keys) != count*5 {
+		t.Fatalf("expected %d unique word keys, got %d", count*5, len(keys))
 	}
 	if len(expected) != 0 {
 		t.Fatalf("missing new words: %v", expected)

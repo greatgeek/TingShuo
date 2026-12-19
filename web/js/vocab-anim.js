@@ -20,6 +20,26 @@ window.VocabAnim = (() => {
   const open = (name, params) => go(name, {view:{params, y:0}});
   const start = (id, mode = 'story', cross = false) => open('va-player', {id, mode, cross});
   let data, ep, mode, tab, cross, current, run, revision = 0, homeRequest = 0;
+  let lessonCounts, countsRequest;
+  function lessonCount(no) {
+    const count = lessonCounts?.[Number(no)];
+    return Number.isSafeInteger(count) && count > 0 ? count : 0;
+  }
+  function ensureLessonCounts() {
+    if (!countsRequest) {
+      countsRequest = fetch(new URL('vocab-animation/lessons.json', document.baseURI), {cache:'no-cache'})
+        .then(r => {
+          if (!r.ok) throw new Error(r.status);
+          return r.json();
+        })
+        .then(counts => {
+          if (!counts || typeof counts !== 'object' || Array.isArray(counts)) throw new Error('无效的剧集计数');
+          lessonCounts = counts;
+        })
+        .catch(() => { countsRequest = null; }); // 课文本照常显示，下次渲染再试。
+    }
+    return countsRequest;
+  }
   let pending = Promise.resolve();
   function save(path, body, action) {
     HOME_DIRTY = true;
@@ -478,5 +498,5 @@ window.VocabAnim = (() => {
     load:()=>load(root),restore:p=>load(root,p),snapshot:()=>({id:ep?.id,mode,cross}),
     leave(){ revision++; release(); root.replaceChildren(); HOME_DIRTY = true; }
   });
-  return {loadHomeCard};
+  return {loadHomeCard, lessonCount, ensureLessonCounts};
 })();
