@@ -201,7 +201,7 @@ window.VocabAnim = (() => {
       btn('toggle:'+i,s,'va-toggle',`aria-pressed="${subs[i]}"`)).join('')+
       `<div class="va-actions">${btn('hide','全部隐藏')}${btn('reset','恢复默认')}</div>`);
   }
-  function exampleToken({s, r}) {
+  function rubyToken({s, r}) {
     if (s === r || !/[一-龯]/.test(s)) return e(s);
     // 只拆读音完全匹配的前后假名，含数字或内部假名的词保留整词注音。
     const core = rubyCore(s, r);
@@ -214,14 +214,17 @@ window.VocabAnim = (() => {
       && parts.map(t => t.s).join('') === w.example
       && parts.map(t => t.r).join('') === w.example_kana;
     return `<div class="va-example">
-      <div class="va-example-ja" lang="ja">${aligned ? parts.map(exampleToken).join('') : e(w.example)}</div>
+      <div class="va-example-ja" lang="ja">${aligned ? parts.map(rubyToken).join('') : e(w.example)}</div>
       ${aligned ? '' : `<div lang="ja">${e(w.example_kana)}</div>`}
       <div class="va-example-zh">${e(w.example_zh)}</div></div>`;
   }
   function card(w, story) {
     const marked = w.marked || (w.last_recall?.today && w.last_recall.rating==='watch_forgot');
     return `<div class="va-box"><small>${role(w)} · ${e(w.source_lesson)} · ${e(w.pos)}</small>
-      <h2 lang="ja">${e(w.surface)}</h2>${e(w.reading)}　${e(w.meaning)}
+      <div class="va-word-head">
+        <h2 lang="ja">${rubyToken({s:w.surface, r:w.reading})}</h2>
+        <span class="va-word-mean">${e(w.meaning)}</span>
+      </div>
       ${sentence(w)}<div class="va-actions">${btn('clip',story?'播放这个片段':'播放原片段')}
       ${btn('audio',story?'再听一次':'听发音')}
       ${story ? btn('mark',marked?(w.word_id?'已加入待复习':'已记录'):'没记住','',marked?'disabled':'')+btn('lookup','查词典') : ''}</div></div>`;
