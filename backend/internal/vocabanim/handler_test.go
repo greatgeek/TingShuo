@@ -66,23 +66,49 @@ func TestDaily(t *testing.T) {
 	}
 }
 
-func TestLesson5Bundle(t *testing.T) {
-	// 第5课本地词库按四类导出的去重词面。空读音表示仅核对词面。
+// 四类词表来自本地词库快照。空读音表示仅核对词面。
+func expectedSurfaces(t *testing.T, count int, groups ...string) map[string]string {
+	t.Helper()
 	expected := map[string]string{}
-	for _, group := range []string{
-		"あのう 李由加 さん 初めまして 中村絵里 こんにちは よろしく お願いします 新入生 はい 一年生 私 二年生 じゃ 先輩 おはようございます 皆 紹介します 中国 から 来ました どうぞ 方 ジョージ アメリカ人 経済 そう 三年生",             // 会话用单词
-		"山田 中国人 日本人 学生 佐藤 会社員 イギリス人 いいえ 先生 どなた あの方 何 社員 社長 留学生 イタリア人 デザイナー 大学院 彼 彼女",                                                         // 语法解释用单词
-		"東京 理工学部 僕 友達 法学部 韓国 何年生 後輩 韓国人 大学院生 彼氏 大学生 お母 銀行員 高校生 男の子 お兄 株式会社 東京大学 イタリア語 教師 公務員",                                                // 习题用单词
-		"こんばんは 〜さん 〜さんです どなたですか はい、そうです はい、何ですか はじめまして 私は〜です 私は〜と申します 私は中国から来ました 私は経済学部の新入生です よろしくお願いします よろしくお願いいたします こちらこそ こちらは〜さんです そうですか", // 表达扩展用单词
-	} {
+	for _, group := range groups {
 		for _, surface := range strings.Fields(group) {
 			expected[surface] = ""
 		}
 	}
-	if len(expected) != 86 {
-		t.Fatalf("expected 86 new words, got %d", len(expected))
+	if len(expected) != count {
+		t.Fatalf("expected %d new words, got %d", count, len(expected))
 	}
+	return expected
+}
+
+func TestLesson5Bundle(t *testing.T) {
+	expected := expectedSurfaces(t, 86,
+		"あのう 李由加 さん 初めまして 中村絵里 こんにちは よろしく お願いします 新入生 はい 一年生 私 二年生 じゃ 先輩 おはようございます 皆 紹介します 中国 から 来ました どうぞ 方 ジョージ アメリカ人 経済 そう 三年生",             // 会话用单词
+		"山田 中国人 日本人 学生 佐藤 会社員 イギリス人 いいえ 先生 どなた あの方 何 社員 社長 留学生 イタリア人 デザイナー 大学院 彼 彼女",                                                         // 语法解释用单词
+		"東京 理工学部 僕 友達 法学部 韓国 何年生 後輩 韓国人 大学院生 彼氏 大学生 お母 銀行員 高校生 男の子 お兄 株式会社 東京大学 イタリア語 教師 公務員",                                                // 习题用单词
+		"こんばんは 〜さん 〜さんです どなたですか はい、そうです はい、何ですか はじめまして 私は〜です 私は〜と申します 私は中国から来ました 私は経済学部の新入生です よろしくお願いします よろしくお願いいたします こちらこそ こちらは〜さんです そうですか", // 表达扩展用单词
+	)
 	checkLessonBundle(t, 5, 28, expected)
+}
+
+func TestLesson6Bundle(t *testing.T) {
+	expected := expectedSurfaces(t, 67,
+		"寮 部屋 階 ここ アパート 駅 近く 食堂 コンビニ 携帯番号",  // 会话用单词
+		"お菓子 中 店 パン屋 お手洗い 清華大学 北京大学 教室 います", // 语法解释用单词
+		"社員寮 新入社員 鍵 わかりました。 洗濯機 自動販売機 予約 パスポート ウイチャット 電話 パンフレット 名刺 お土産 おめでとうございます プレゼント イヤホン お茶 夜食 オフィス 研究室 右側 レストラン どうも", // 习题用单词
+		"0 1 2 3 4 5 6 7 8 9 10 20 30 40 50 60 70 80 90 お疲れ様でした ゆっくり休んでください お休みなさい ありがとうございました ほんの気持ちです わざわざすみません",        // 表达扩展用单词
+	)
+	checkLessonBundle(t, 6, 23, expected)
+}
+
+func TestLesson7Bundle(t *testing.T) {
+	expected := expectedSurfaces(t, 83,
+		"昨日 お姉さん そっくり へえ 兄弟 兄 弟 スマホ 写真 人 お兄さん いつ まだ 小学生 いくつ 歳 家族 両親 祖父 そして 君 かわいい",              // 会话用单词
+		"日本語 試験 研修生 誰 建物 パソコン 何人 アジア人 地震 一回 朝ご飯 課長 クラスメート 妻 家内 奥さん 夫 主人 妹 祖母 おじさん おばさん 息子 娘 お嬢", // 语法解释用单词
+		"去年 大阪 雨 中学校 職員 サンドイッチ 以前 図書館 か月 本屋 先週 覚えます 医者 実家 上海 違います 一昨年 中学生 部長",                   // 习题用单词
+		"1人 2人 1歳 8歳 10歳 18歳 20歳 10年前 今 おいくつですか ご家族 お父さん お母さん おじいさん おばあさん ご主人 いえ",               // 表达扩展用单词
+	)
+	checkLessonBundle(t, 7, 28, expected)
 }
 
 func TestLesson16Bundle(t *testing.T) {
@@ -161,7 +187,7 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 			t.Fatalf("missing asset %s", name)
 		}
 	}
-	if m.Version != 1 || len(eps) != len(m.Episodes) {
+	if m.Version != 1 || len(eps) != 102 || len(eps) != len(m.Episodes) {
 		t.Fatalf("unexpected manifest: version %d, %d episodes", m.Version, len(m.Episodes))
 	}
 	rawCounts, err := os.ReadFile(filepath.Join(root, "lessons.json"))
@@ -173,13 +199,24 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 		t.Fatal(err)
 	}
 	actual := map[string]int{}
+	// parse 已校验全局 word key 唯一性。
+	var totalWords, totalCues, batchWords, batchCues int
 	last := 0
 	for _, a := range m.Episodes {
 		if a.Lesson < last || a.Lesson <= 0 {
 			t.Fatalf("out of order: %s", a.ID)
 		}
 		last = a.Lesson
+		totalWords += len(a.Words)
+		totalCues += len(a.Cues)
+		if a.Lesson == 6 || a.Lesson == 7 {
+			batchWords += len(a.Words)
+			batchCues += len(a.Cues)
+		}
 		actual[fmt.Sprint(a.Lesson)]++
+	}
+	if totalWords != 510 || totalCues != 2040 || batchWords != 255 || batchCues != 1020 {
+		t.Fatalf("manifest: %d words, %d cues; lessons 6+7: %d words, %d cues", totalWords, totalCues, batchWords, batchCues)
 	}
 	if !maps.Equal(counts, actual) || actual[fmt.Sprint(lesson)] != count {
 		t.Fatalf("lessons.json %v, manifest %v, want %d episodes for lesson %d", counts, actual, count, lesson)
@@ -228,9 +265,12 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 			check(w.Poster)
 		}
 		wantNew := 3
-		if lesson == 5 && a.Number == 1 {
+		switch {
+		case lesson == 5 && a.Number == 1:
 			wantNew = 5
-		} else if lesson == 16 && a.Number == 23 {
+		case lesson == 6 && a.Number == 23:
+			wantNew = 1
+		case lesson == 7 && a.Number == 28, lesson == 16 && a.Number == 23:
 			wantNew = 2
 		}
 		if roles["new"] != wantNew || roles["review"] != 5-wantNew || len(a.Cues) != 20 {
