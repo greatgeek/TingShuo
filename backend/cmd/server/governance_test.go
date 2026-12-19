@@ -30,9 +30,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type queryCounter struct{ atomic.Int64 }
+type queryCounter struct {
+	atomic.Int64
+	versions atomic.Int64
+}
 
-func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, `FROM "user" WHERE id=$1 AND auth_version=$2`) {
+		c.versions.Add(1)
+		return ctx
+	}
 	c.Add(1)
 	return ctx
 }
@@ -92,7 +99,7 @@ func TestLocalPostgres(t *testing.T) {
 	uid := ulid.MustNew()
 	exec(`INSERT INTO "user"(id,email,password_hash) VALUES($1,'demo@test','dummy')`, uid)
 	signer := jwtw.New("local-test")
-	token, _, err := signer.IssuePair(uid, ulid.MustNew)
+	token, _, err := signer.IssuePair(uid, ulid.MustNew, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +221,8 @@ func TestLocalPostgres(t *testing.T) {
 	checkCount("/words/library/stats", "/words/library", 2)
 	checkCount("/words/library/stats?q=bad", "/words/library?q=bad", 0)
 	firstToken := token
-	token, _, err = signer.IssuePair(ulid.MustNew(), ulid.MustNew)
+	exec(`INSERT INTO "user"(id,email,password_hash) VALUES('other','other@example.test','dummy')`)
+	token, _, err = signer.IssuePair("other", ulid.MustNew, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,13 +264,20 @@ func TestLocalPostgres(t *testing.T) {
 	call("GET", "/due?mode=listening", "", 200)
 	call("GET", "/new", "", 200)
 	counter.Store(0)
+	counter.versions.Store(0)
 	call("GET", "/dir/dir?mode=listening", "", 200)
+	if counter.versions.Load() != 1 {
+		t.Fatal("expected exactly one version check")
+	}
 	small := counter.Load()
 	exec(`INSERT INTO word(id,user_id,surface,meaning) SELECT i::text,$1,'詞'||i,'义'||i FROM generate_series(1,100)i`, uid)
 	exec(`INSERT INTO notebook_word(id,notebook_id,dir_id,word_id) SELECT id,'nb','dir',id FROM word ON CONFLICT DO NOTHING`)
 	counter.Store(0)
 	words := call("GET", "/dir/dir?mode=listening", "", 200)["words"].([]any)
 	t.Logf("quiz queries 2 words=%d 102 words=%d", small, counter.Load())
+	if counter.versions.Load() != 2 {
+		t.Fatal("missing or duplicate version check")
+	}
 	if len(words) != 102 || small != counter.Load() || small > 4 {
 		t.Fatal(len(words), small, counter.Load())
 	}
@@ -307,7 +322,7 @@ func TestLocalPostgres(t *testing.T) {
 	for _, broken := range []bool{false, true} {
 		drop.Store(broken)
 		job := call("POST", "/start", start, 201)["task_id"].(string)
-		other, _, err := signer.IssuePair("other", ulid.MustNew)
+		other, _, err := signer.IssuePair("other", ulid.MustNew, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

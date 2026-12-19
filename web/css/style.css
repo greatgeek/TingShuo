@@ -353,7 +353,28 @@ textarea {
   box-shadow: var(--shadow-md);
 }
 .login-card .field { margin-top: 14px; }
-.login-card .btn { margin-top: 18px; }
+.login-card .btn, #verify-form .btn { margin-top: 16px; min-height: 44px; }
+.auth-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 10px; }
+.auth-link {
+  min-height: 44px; padding: 0 2px; border: 0; background: transparent;
+  color: var(--accent); font: inherit; font-size: 14px; cursor: pointer;
+}
+.auth-link:disabled { cursor: default; color: var(--ink3); }
+.auth-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#auth-status, #email-reminder { overflow-wrap: anywhere; line-height: 1.7; }
+#auth-status:empty { display: none; }
+#auth-form input, #verify-form input { min-width: 0; min-height: 44px; }
+#auth-form input[aria-invalid=true], #verify-form input[aria-invalid=true] { border-color: var(--accent); }
+#auth-code, #verify-code { letter-spacing: .24em; font-variant-numeric: tabular-nums; }
+#verify-form .field-label { display: block; margin: 10px 0 6px; }
+@media (max-height: 660px) {
+  .login-wrap { justify-content: flex-start; gap: 12px; }
+  .login-hero p { display: none; }
+  .login-hero .login-seal { margin-bottom: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-card *, #email-reminder * { transition: none; animation: none; }
+}
 
 /* ===== 首页 ===== */
 .hero {

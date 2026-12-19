@@ -2,7 +2,11 @@
 package httpx
 
 import (
+	"math"
+	"net"
 	"net/http"
+	"net/netip"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -99,7 +103,7 @@ func Limit(l *Limiter, keyFn func(r *http.Request) string) func(http.Handler) ht
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !l.Allow(keyFn(r)) {
-				Err(w, NewError(http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后再试"))
+				RateLimited(w, int(math.Ceil(60/l.rate)))
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -107,15 +111,27 @@ func Limit(l *Limiter, keyFn func(r *http.Request) string) func(http.Handler) ht
 	}
 }
 
-// ClientIP 取真实客户端 IP（nginx 透传 X-Real-IP 优先）。
+func RateLimited(w http.ResponseWriter, seconds int) {
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	w.Header().Set("Cache-Control", "no-store")
+	WriteJSON(w, 429, map[string]any{"error": map[string]any{"code": "RATE_LIMITED", "message": "请求过于频繁，请稍后再试", "retry_after": seconds}})
+}
+
 func ClientIP(r *http.Request) string {
-	if x := r.Header.Get("X-Real-IP"); x != "" {
-		return x
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
 	}
-	if x := r.Header.Get("X-Forwarded-For"); x != "" {
-		return x
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return "unknown"
 	}
-	return r.RemoteAddr
+	if ip.IsLoopback() {
+		if real, e := netip.ParseAddr(r.Header.Get("X-Real-IP")); e == nil {
+			ip = real
+		}
+	}
+	return ip.Unmap().WithZone("").String()
 }
 
 // 限制单进程同一用户的交互式付费请求。播客另有串行 worker。

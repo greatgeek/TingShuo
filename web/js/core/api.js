@@ -1,12 +1,13 @@
 'use strict';
 
 class ApiError extends Error {
-  constructor(status, body, message) {
+  constructor(status, body, message, headers) {
     super(message || body?.error?.message || 'HTTP ' + status);
     this.name = 'ApiError';
     this.status = status;
     this.code = body?.error?.code;
     this.body = body;
+    this.retryAfter = Number(headers?.get('Retry-After') || body?.error?.retry_after || 0);
   }
 }
 
@@ -23,8 +24,8 @@ async function refreshAccess() {
     });
     if (r.status === 401 || r.status === 403) return false;
     const body = await r.json().catch(() => ({}));
-    if (!r.ok || !body.access_token) throw new ApiError(r.status, body);
-    if (refresh !== REFRESH) return false;
+    if (!r.ok || !body.access_token) throw new ApiError(r.status, body, null, r.headers);
+    if (refresh !== REFRESH || refresh !== localStorage.getItem(refreshKey)) return false;
     TOKEN = body.access_token;
     localStorage.setItem(tokenKey, TOKEN);
     return true;
@@ -48,7 +49,7 @@ async function fetchAuth(url, opts = {}) {
   }
   if (r.status === 401) {
     const body = await r.json().catch(() => ({}));
-    if (TOKEN) {
+    if (TOKEN && REFRESH === localStorage.getItem(refreshKey)) {
       clearSession();
       location.reload();
     }
@@ -60,14 +61,15 @@ async function fetchAuth(url, opts = {}) {
 async function api(path, opts = {}) {
   const headers = new Headers(opts.headers);
   headers.set('Content-Type', 'application/json');
-  const request = path === '/auth/login' || path === '/auth/register' ? fetch : fetchAuth;
+  const request = ['/auth/login', '/auth/register', '/auth/email/send-code',
+    '/auth/password/reset', '/auth/capabilities'].includes(path) ? fetch : fetchAuth;
   const r = await request('/api/v1' + path, { ...opts, headers });
   const body = r.status === 204 ? {} : await r.json().catch(e => {
     if (r.ok) throw e;
     return {};
   });
   opts.signal?.throwIfAborted();
-  if (!r.ok) throw new ApiError(r.status, body);
+  if (!r.ok) throw new ApiError(r.status, body, null, r.headers);
   return body;
 }
 

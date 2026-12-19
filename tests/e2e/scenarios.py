@@ -1,4 +1,5 @@
 import time
+from itertools import count
 import unittest
 from urllib.parse import urlsplit
 
@@ -8,7 +9,7 @@ from upstream import phrases
 WORDS = [dict(surface=w, reading=r, meaning=m) for w, r, m in [
     ("駅", "えき", "车站"), ("雨", "あめ", "雨水"), ("猫", "ねこ", "猫咪"),
     ("山", "やま", "山峰"), ("空", "そら", "天空")]]
-PASSWORD = "local-only-123"
+PASSWORD = "local-only-test-123"
 
 
 def seed_notebook(sql, uid):
@@ -27,10 +28,13 @@ def seed_notebook(sql, uid):
 
 
 class Flows(unittest.TestCase):
+    clients = count(1)
+
     def setUp(self):
         self.log = (self.artifacts / (self._testMethodName + ".log")).open("w", encoding="utf8")
         self.addCleanup(self.log.close)
-        self.ctx = self.browser.new_context(base_url=self.base, service_workers="block")
+        self.ctx = self.browser.new_context(base_url=self.base, service_workers="block",
+                                            extra_http_headers={"X-Real-IP": f"192.0.2.{next(self.clients)}"})
         self.addCleanup(self.ctx.close)
         self.page = p = self.ctx.new_page()
         self.el = p.locator
@@ -58,8 +62,15 @@ class Flows(unittest.TestCase):
         p.on("console", lambda m: self.write(m.type, m.text) if m.type == "error" else None)
         p.goto("/")
         self.email = self._testMethodName + "@example.test"
+        self.click("#auth-register")
+        self.el("#login-email").fill(self.email)
+        self.click("#auth-send")
+        self.el("#auth-code").fill(self.fixture.inbox.take(self.email))
+        self.el("#login-pass").fill(PASSWORD)
         with p.expect_response("**/auth/register") as registration:
-            self.login()
+            self.click("#login-btn")
+        self.assertEqual(registration.value.status, 201)
+        self.assertTrue(registration.value.json()["email_verified"])
         self.uid = registration.value.json()["user_id"]
         expect(self.el("#sc-home")).to_be_visible()
 
@@ -93,7 +104,7 @@ class Flows(unittest.TestCase):
             self.write("errors", self.errors)
             if not self.page.is_closed():
                 self.page.screenshot(path=self.artifacts / (self._testMethodName + ".png"),
-                                     full_page=True, timeout=4000)
+                                     full_page=True, timeout=4000, mask=[self.el("input, #userchip, #email-reminder, #auth-status")])
 
     def login(self):
         self.el("#login-email").fill(self.email)
@@ -141,6 +152,64 @@ class Flows(unittest.TestCase):
         full = self.api("/lessons/" + task["lesson_id"])
         self.assertEqual([m["type"] for m in full["materials"]], ["phrases"])
         self.assertEqual([s["text"] for s in full["materials"][0]["sentences"]], ["駅に行く"])
+
+    def test_verified_reset(self):
+        self.click("#logout-btn")
+        self.sql("UPDATE auth_rate_event SET occurred_at=occurred_at-interval '61 seconds' WHERE scope='send_email'")
+        self.click("#auth-forgot")
+        self.el("#login-email").fill(self.email)
+        self.el("#login-email").press("Enter")
+        code = self.fixture.inbox.take(self.email)
+        expect(self.el("#auth-send")).to_be_disabled()
+        expect(self.el("#auth-send")).to_contain_text("秒后重发")
+        self.el("#auth-code").fill(code)
+        new = "a different local phrase"
+        self.el("#login-pass").fill(new)
+        self.el("#auth-confirm-pass").fill(PASSWORD)
+        self.click("#login-btn")
+        expect(self.el("#login-err")).to_contain_text("不一致")
+        self.assertNotIn("/api/v1/auth/password/reset", self.requests)
+        self.el("#auth-confirm-pass").fill(new)
+        with self.page.expect_response("**/auth/password/reset") as reset:
+            self.el("#auth-confirm-pass").press("Enter")
+        self.assertEqual(reset.value.status, 200)
+        expect(self.el("#auth-status")).to_contain_text("重新登录")
+        self.assertTrue(self.page.evaluate("!localStorage.ts_token && !localStorage.ts_refresh"))
+        self.assertTrue(self.fixture.inbox.changed[self.email].wait(8))
+        self.el("#login-pass").fill(new)
+        self.click("#login-btn")
+        expect(self.el("#sc-home")).to_be_visible()
+        self.assertEqual(self.api("/me")["id"], self.uid)
+
+    def test_verify_existing(self):
+        self.sql(f"""UPDATE "user" SET email_verified_at=NULL WHERE id='{self.uid}';
+            UPDATE auth_rate_event SET occurred_at=occurred_at-interval '61 seconds' WHERE scope='send_email'""")
+        self.page.reload()
+        expect(self.el("#email-reminder")).to_be_visible()
+        self.click("#verify-open")
+        self.click("#verify-send")
+        self.el("#verify-code").fill(self.fixture.inbox.take(self.email))
+        self.el("#verify-pass").fill("wrong")
+        self.click("#verify-submit")
+        expect(self.el("#verify-err")).to_contain_text("当前密码")
+        self.assertNotIn("/api/v1/auth/refresh", self.requests)
+        self.el("#verify-pass").fill(PASSWORD)
+        self.click("#verify-submit")
+        expect(self.el("#email-reminder")).to_be_hidden()
+        self.assertTrue(self.api("/me")["email_verified_at"])
+
+    def test_explicit_login_only(self):
+        self.click("#logout-btn")
+        self.el("#login-email").fill("typo@example.test")
+        self.el("#login-pass").fill(PASSWORD)
+        self.el("#login-pass").press("Enter")
+        expect(self.el("#login-err")).to_contain_text("邮箱或密码")
+        self.assertEqual(self.requests.count("/api/v1/auth/register"), 1)
+        self.assertEqual(self.sql("""SELECT count(*) FROM "user" WHERE email='typo@example.test'"""), "0")
+        self.click("#auth-register")
+        self.el("#login-email").press("Escape")
+        expect(self.el("#auth-title")).to_have_text("登录")
+        self.assertEqual(self.requests.count("/api/v1/auth/email/send-code"), 1)
 
     def test_login_create_learn(self):
         self.click("#logout-btn")

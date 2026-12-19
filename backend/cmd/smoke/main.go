@@ -26,7 +26,7 @@ var (
 	client = &http.Client{Timeout: 300 * time.Second}
 	token  string
 
-	stageStart time.Time
+	stageStart              time.Time
 	llmIn, llmOut, ttsChars int
 )
 
@@ -71,17 +71,19 @@ func run() error {
 
 	total := time.Now()
 
-	// ---- 1. 注册 ----
-	step("1 注册测试账号")
-	email := fmt.Sprintf("smoke-%d@test.dev", time.Now().Unix())
-	regReq, _ := json.Marshal(map[string]string{
-		"email": email, "password": "smoke-pass-123", "nickname": "冒烟"})
-	regResp, err := post("/api/v1/auth/register", regReq, false)
-	if err != nil {
-		return err
+	// 使用隔离环境预建账号，避免向外部邮箱投递。
+	step("1 登录测试账号")
+	email, password := os.Getenv("SMOKE_EMAIL"), os.Getenv("SMOKE_PASSWORD")
+	if !strings.HasSuffix(email, "@example.test") || password == "" {
+		return fmt.Errorf("需要本地预建的 SMOKE_EMAIL / SMOKE_PASSWORD")
 	}
-	token = regResp["access_token"].(string)
-	done("user:", email)
+	loginBody, _ := json.Marshal(map[string]string{"email": email, "password": password})
+	session, err := post("/api/v1/auth/login", loginBody, false)
+	if err != nil {
+		return fmt.Errorf("测试账号登录失败")
+	}
+	token = session["access_token"].(string)
+	done()
 
 	// ---- 2. 提交词单 ----
 	step("2 提交 20 词词单")

@@ -296,6 +296,10 @@ function wsAudioDbg(a, tag) {
 }
 
 function clearSession() {
+  requests.cancelAll();
+  localStorage.removeItem('ts_task');
+  localStorage.removeItem('ts_nb_dir');
+  history.replaceState(null, '', location.href);
   localStorage.removeItem(tokenKey); localStorage.removeItem(refreshKey);
   localStorage.removeItem(emailKey);
   TOKEN = ''; REFRESH = ''; EMAIL = '';
@@ -355,43 +359,288 @@ function materialExists(e, mode) {
 }
 
 // ============ 登录 ============
-let LOGIN_BUSY = false;
-async function doLogin() {
-  if (LOGIN_BUSY) return;
-  hideErr('login-err');
-  const email = $('login-email').value.trim(), pass = $('login-pass').value;
-  if (!email || pass.length < 6) return showErr('login-err', '请输入邮箱与至少 6 位密码');
-  LOGIN_BUSY = true;
-  const btn = $('login-btn'), label = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
-  try {
-    for (const path of ['/auth/register', '/auth/login']) {
-      try {
-        // 登录 body 不能带 nickname（注册专属字段，服务端严格解析会 400）
-        const payload = path === '/auth/login'
-          ? { email, password: pass }
-          : { email, password: pass, nickname: '试用' };
-        const r = await api(path, { method: 'POST', body: JSON.stringify(payload) });
-        TOKEN = r.access_token; localStorage.setItem(tokenKey, TOKEN);
-        REFRESH = r.refresh_token || ''; localStorage.setItem(refreshKey, REFRESH);
-        EMAIL = email; localStorage.setItem(emailKey, EMAIL);
-        return afterLogin();
-      } catch (e) {
-        if (path === '/auth/login') return showErr('login-err', e.message);
-      }
-    }
-  } finally {
-    LOGIN_BUSY = false;
-    if (btn) { btn.disabled = false; btn.textContent = label; }
+const authForm = $('auth-form'), verifyForm = $('verify-form');
+let authMode = 'login', authConfirm = false, authBusy = false, verifyBusy = false;
+let authTimer, verifyTimer, capabilities;
+const cooldowns = new Map();
+const authEmail = () => $('login-email').value.trim().toLowerCase();
+const authPost = (path, payload) => api(path, { method: 'POST', body: JSON.stringify(payload) });
+
+function authError(err, sending = false) {
+  const messages = {
+    EMAIL_INVALID: '请检查邮箱地址。',
+    EMAIL_CODE_REQUIRED: '请输入邮件中的 6 位验证码。',
+    CODE_INVALID_OR_EXPIRED: '验证码无效或已过期，请检查最新邮件或重新发送。',
+    PASSWORD_POLICY: '请使用至少 15 个字符、最多 72 字节的密码，避免常用密码和邮箱地址。',
+    REAUTH_FAILED: '当前密码不正确，请重新输入。',
+    UNAUTHORIZED: '邮箱或密码不正确，请重试，或选择注册 / 找回密码。',
+    MAIL_UNAVAILABLE: '邮件服务暂不可用，已有账号仍可登录。',
+    SERVICE_UNAVAILABLE: '服务暂不可用，请稍后再试。',
+    RATE_LIMITED: '请求过于频繁，请' + (err.retryAfter ? err.retryAfter + ' 秒后' : '稍后') + '再试。',
+  };
+  return messages[err.code] || (err.status ? '操作失败，请稍后再试。'
+    : '网络异常，请稍后再试。' + (sending ? '重发前请先检查邮箱。' : ''));
+}
+function fieldError(id, message, own = false) {
+  showErr(own ? 'verify-err' : 'login-err', message);
+  if (id) {
+    $(id).setAttribute('aria-invalid', 'true');
+    $(id).focus();
+    if (id.endsWith('code')) $(id).select();
   }
 }
-async function afterLogin() {
-  if (!EMAIL) { // 旧会话无缓存邮箱（修复前登录的）：从 /me 补
-    try {
-      const me = await api('/me');
-      EMAIL = me.email || ''; localStorage.setItem(emailKey, EMAIL);
-    } catch {}
+function resetFeedback(own) {
+  hideErr(own ? 'verify-err' : 'login-err');
+  (own ? verifyForm : authForm).querySelectorAll('[aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
+}
+function revealPassword(show) {
+  $('login-pass').type = $('auth-confirm-pass').type = show ? 'text' : 'password';
+  $('auth-show').textContent = show ? '隐藏密码' : '显示密码';
+  $('auth-show').setAttribute('aria-pressed', String(show));
+}
+function startResendTimer(own = false) {
+  clearTimeout(own ? verifyTimer : authTimer);
+  if (own ? verifyForm.hidden : authMode === 'login' || TOKEN) return;
+  const btn = $(own ? 'verify-send' : 'auth-send');
+  const deadline = cooldowns.get(own ? EMAIL : authEmail());
+  const left = Math.max(0, Math.ceil(((deadline || 0) - Date.now()) / 1000));
+  if (capabilities?.send === false) {
+    btn.disabled = true;
+    btn.textContent = '邮件服务暂不可用';
+    return;
   }
+  btn.disabled = left > 0 || (own ? verifyBusy : authBusy);
+  btn.textContent = left ? left + ' 秒后重发' : deadline || (!own && authConfirm) ? '重新发送' : '发送验证码';
+  if (!left) return;
+  if (document.hidden || (own && CUR_SCREEN !== 'home')) return;
+  const timer = setTimeout(() => startResendTimer(own), 1000);
+  if (own) verifyTimer = timer;
+  else authTimer = timer;
+}
+function renderAuthStep() {
+  const login = authMode === 'login', reset = authMode === 'reset', first = !login && !authConfirm;
+  $('auth-title').textContent = login ? '登录' : reset ? (first ? '找回密码' : '设置新密码') : first ? '注册' : '完成注册';
+  $('auth-address').hidden = authConfirm;
+  $('auth-edit').hidden = $('auth-otp').hidden = !authConfirm;
+  $('auth-secret').hidden = $('login-btn').hidden = first;
+  $('auth-policy').hidden = !authConfirm;
+  $('auth-repeat').hidden = !reset || first;
+  $('auth-register').hidden = !login;
+  $('auth-back').hidden = login;
+  $('auth-forgot').hidden = reset;
+  $('auth-send').hidden = login;
+  $('auth-have-code').hidden = !first;
+  $('auth-send').type = first ? 'submit' : 'button';
+  $('auth-send').className = first ? 'btn accent' : 'auth-link';
+  $('auth-pass-label').textContent = login ? '密码' : '新密码';
+  $('login-pass').autocomplete = login ? 'current-password' : 'new-password';
+  $('login-btn').textContent = login ? '登录' : reset ? '重置密码' : '验证并注册';
+  for (const el of authForm.elements) el.disabled = authBusy || !!el.closest('[hidden]');
+  if (capabilities) {
+    $('auth-register').disabled ||= !capabilities.register;
+    $('auth-forgot').disabled ||= !capabilities.reset;
+  }
+  startResendTimer();
+}
+function setAuthMode(mode, confirm = false) {
+  authMode = mode;
+  authConfirm = confirm;
+  resetFeedback(false);
+  revealPassword(false);
+  $('login-pass').value = $('auth-confirm-pass').value = $('auth-code').value = '';
+  $('auth-bytes').textContent = '';
+  const masked = authEmail().replace(/^(.).*@/, '$1***@');
+  const hint = mode === 'reset' ? '如果这个邮箱已验证，请查收邮件。未验证的老账号请先登录补验或联系支持。'
+    : '如可注册，请查收邮件。已有账号可直接登录。';
+  $('auth-status').textContent = confirm ? masked + ' · ' + hint + '6 位验证码 10 分钟内有效，请查看最新邮件和垃圾箱。'
+    : mode === 'reset' ? '仅适用于已验证的邮箱。' : '';
+  renderAuthStep();
+  $(confirm ? 'auth-code' : 'login-email').focus();
+}
+async function sendEmailCode(own = false) {
+  if (own ? verifyBusy : authBusy) return;
+  if (capabilities?.send === false) return fieldError(null, authError({code: 'MAIL_UNAVAILABLE'}), own);
+  const email = own ? EMAIL : authEmail();
+  if (!own && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || email.split('@')[0].length > 64))
+    return fieldError('login-email', '请填写有效的邮箱地址。');
+  if (cooldowns.get(email) > Date.now()) return;
+  resetFeedback(own);
+  if (own) verifyBusy = true;
+  else { authBusy = true; renderAuthStep(); }
+  const btn = $(own ? 'verify-send' : 'auth-send');
+  btn.disabled = true;
+  btn.textContent = '发送中…';
+  try {
+    const data = await (own ? authPost('/me/email/send-code', {}) : authPost('/auth/email/send-code', { email, purpose: authMode }));
+    cooldowns.set(email, Date.now() + data.retry_after * 1000);
+    if (own) {
+      $('verify-status').textContent = '请查看 ' + EMAIL + ' 的最新邮件，验证码 10 分钟内有效。';
+      $('verify-code').value = '';
+      $('verify-code').focus();
+    } else if (!authConfirm) setAuthMode(authMode, true);
+    else { $('auth-code').value = ''; $('auth-code').focus(); }
+  } catch (e) {
+    if (e.retryAfter) cooldowns.set(email, Date.now() + e.retryAfter * 1000);
+    fieldError(null, authError(e, true), own);
+  } finally {
+    if (own) { verifyBusy = false; startResendTimer(true); }
+    else { authBusy = false; renderAuthStep(); if (authConfirm) $('auth-code').focus(); }
+  }
+}
+async function acceptAuthSession(data, email) {
+  TOKEN = data.access_token; REFRESH = data.refresh_token; EMAIL = email;
+  localStorage.setItem(emailKey, EMAIL);
+  localStorage.setItem(refreshKey, REFRESH);
+  localStorage.setItem(tokenKey, TOKEN);
+  setAuthMode('login');
+  await afterLogin();
+}
+async function doLogin(email, password) {
+  return acceptAuthSession(await authPost('/auth/login', { email, password }), email);
+}
+async function submitRegistration(email, password, code) {
+  return acceptAuthSession(await authPost('/auth/register', { email, password, code }), email);
+}
+async function submitPasswordReset(email, password, code) {
+  await authPost('/auth/password/reset', { email, code, new_password: password });
+  if ((localStorage.getItem(emailKey) || '').toLowerCase() === email || !localStorage.getItem(refreshKey)) {
+    clearSession();
+  }
+  setAuthMode('login');
+  $('auth-status').textContent = '密码已更新，所有设备都需要重新登录。';
+}
+async function submitAuth(e) {
+  e.preventDefault();
+  if (authBusy || composingInputs.has(document.activeElement)) return;
+  resetFeedback(false);
+  if (authMode !== 'login' && !authConfirm) return sendEmailCode();
+  const email = authEmail(), password = $('login-pass').value, code = $('auth-code').value;
+  if (!email) return fieldError('login-email', '请输入邮箱。');
+  if (authConfirm && !/^\d{6}$/.test(code)) return fieldError('auth-code', '请输入 6 位数字验证码。');
+  if (!password) return fieldError('login-pass', '请输入密码。');
+  if (authConfirm && ([...password].length < 15 || new TextEncoder().encode(password).length > 72))
+    return fieldError('login-pass', authError({ code: 'PASSWORD_POLICY' }));
+  if (authMode === 'reset' && password !== $('auth-confirm-pass').value)
+    return fieldError('auth-confirm-pass', '两次输入的密码不一致。');
+  authBusy = true;
+  renderAuthStep();
+  let error;
+  try {
+    await ({ login: doLogin, register: submitRegistration, reset: submitPasswordReset })[authMode](email, password, code);
+  } catch (e) { error = e; }
+  finally { authBusy = false; renderAuthStep(); }
+  if (error) fieldError(({ CODE_INVALID_OR_EXPIRED: 'auth-code', PASSWORD_POLICY: 'login-pass',
+    UNAUTHORIZED: 'login-pass' })[error.code], authError(error));
+  else if (!TOKEN) $('login-pass').focus();
+}
+async function renderEmailReminder() {
+  const box = $('email-reminder');
+  try {
+    const me = await api('/me');
+    EMAIL = me.email;
+    localStorage.setItem(emailKey, EMAIL);
+    $('userchip').textContent = EMAIL;
+    box.hidden = me.email_verified === true;
+    $('verify-status').textContent = '邮箱尚未验证。确认 ' + EMAIL + ' 后，忘记密码时就能用它找回账号。';
+    $('verify-open').disabled = capabilities?.verify_existing === false;
+    $('verify-open').textContent = $('verify-open').disabled ? '补验暂未开放' : '验证邮箱';
+    $('verify-open').onclick = () => {
+      verifyForm.hidden = false;
+      $('verify-open').hidden = true;
+      startResendTimer(true);
+      $('verify-send').focus();
+    };
+  } catch {
+    box.hidden = false;
+    $('verify-status').textContent = '暂时无法获取邮箱验证状态。';
+    $('verify-open').disabled = false;
+    $('verify-open').textContent = '重试';
+    $('verify-open').onclick = renderEmailReminder;
+  }
+}
+function dismissVerification() {
+  if (verifyBusy) return;
+  verifyForm.reset();
+  verifyForm.hidden = $('email-reminder').hidden = true;
+  clearTimeout(verifyTimer);
+}
+async function verifyExistingEmail(e) {
+  e.preventDefault();
+  if (verifyBusy || composingInputs.has(document.activeElement)) return;
+  resetFeedback(true);
+  const code = $('verify-code').value, current_password = $('verify-pass').value;
+  if (!/^\d{6}$/.test(code)) return fieldError('verify-code', '请输入 6 位数字验证码。', true);
+  if (!current_password) return fieldError('verify-pass', '请输入当前密码。', true);
+  verifyBusy = true;
+  $('verify-submit').disabled = true;
+  try {
+    await authPost('/me/email/verify', { current_password, code });
+    verifyBusy = false;
+    dismissVerification();
+    toast('邮箱已验证');
+  } catch (err) {
+    fieldError(err.code === 'REAUTH_FAILED' ? 'verify-pass' : 'verify-code', authError(err), true);
+  } finally { verifyBusy = false; $('verify-submit').disabled = false; startResendTimer(true); }
+}
+function bindAuth() {
+  authForm.onsubmit = submitAuth;
+  verifyForm.onsubmit = verifyExistingEmail;
+  $('auth-register').onclick = () => setAuthMode('register');
+  $('auth-forgot').onclick = () => setAuthMode('reset');
+  $('auth-back').onclick = () => setAuthMode('login');
+  $('auth-edit').onclick = () => setAuthMode(authMode);
+  $('auth-have-code').onclick = () => {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authEmail()))
+      return fieldError('login-email', '请填写收取验证码的邮箱。');
+    setAuthMode(authMode, true);
+  };
+  $('auth-show').onclick = () => revealPassword($('login-pass').type === 'password');
+  $('auth-send').onclick = () => { if (authConfirm) sendEmailCode(); };
+  $('login-email').oninput = () => startResendTimer();
+  $('login-pass').oninput = () => {
+    if (authConfirm) $('auth-bytes').textContent = '剩余 ' + (72 - new TextEncoder().encode($('login-pass').value).length) + ' 字节';
+  };
+  $('verify-send').onclick = () => sendEmailCode(true);
+  $('verify-later').onclick = dismissVerification;
+  const blockIME = e => { e.preventDefault(); e.stopImmediatePropagation(); };
+  for (const form of [authForm, verifyForm]) form.addEventListener('keydown', e => {
+    if (composingKey(e)) {
+      if (e.key === 'Enter') form.addEventListener('submit', blockIME, { capture: true, once: true });
+      setTimeout(() => form.removeEventListener('submit', blockIME, true), 0);
+      return;
+    }
+    if (e.defaultPrevented) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (form === verifyForm) dismissVerification();
+      else if (!authBusy && authMode !== 'login') setAuthMode(authConfirm ? authMode : 'login');
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { clearTimeout(authTimer); clearTimeout(verifyTimer); }
+    else { startResendTimer(); startResendTimer(true); }
+  });
+  window.addEventListener('storage', e => {
+    if (e.key === refreshKey && REFRESH && e.oldValue === REFRESH && e.newValue !== REFRESH) {
+      requests.cancelAll();
+      history.replaceState(null, '', location.href);
+      TOKEN = REFRESH = EMAIL = '';
+      location.reload();
+    }
+  });
+  renderAuthStep();
+  api('/auth/capabilities').then(c => {
+    capabilities = c;
+    if (!authBusy) renderAuthStep();
+    if (!c.verify_existing) {
+      $('verify-open').disabled = true;
+      $('verify-open').textContent = '补验暂未开放';
+    }
+  }).catch(() => {});
+}
+async function afterLogin() {
+  await renderEmailReminder();
   $('userchip').textContent = EMAIL;
   $('logout-btn').style.display = 'inline-flex';
   hideErr('home-err');
@@ -11059,7 +11308,7 @@ async function dictAddTo(dirId, word, pop, btn) {
 $('nav-back').onclick = goBack;
 $('nav-home').onclick = goHome;
 $('logout-btn').onclick = doLogout;
-$('login-btn').onclick = doLogin;
+bindAuth();
 $('home-main-btn').onclick = () => go('create');
 $('home-new-btn').onclick = () => go('create');
 $('review-btn').onclick = goReview;
@@ -14331,7 +14580,11 @@ screens.register('*', { leave() {
   if (!$('wsfeed').hidden) wsfClose();
   if (!$('vbfeed').hidden) vbookHideFeed();
 } });
-screens.register('home', { restore() {
+screens.register('home', { leave() {
+  clearTimeout(verifyTimer);
+  $('verify-pass').value = $('verify-code').value = '';
+}, restore() {
+  startResendTimer(true);
   if (HOME_DIRTY) return loadHome();
   checkActiveTask();
 } });

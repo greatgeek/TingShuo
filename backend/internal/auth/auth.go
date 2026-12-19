@@ -1,162 +1,216 @@
-// Package auth 实现注册登录与 JWT 鉴权中间件（FR-9.1）。
 package auth
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"mime"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
 	"github.com/greatgeek/TingShuo/backend/pkg/jwtw"
 	"github.com/greatgeek/TingShuo/backend/pkg/passhash"
 	"github.com/greatgeek/TingShuo/backend/pkg/ulid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Handler 处理 auth 相关请求。
 type Handler struct {
 	pool   *pgxpool.Pool
 	signer *jwtw.Signer
+	cfg    Config
+	dummy  string
+	slots  chan struct{}
 }
 
 func NewHandler(pool *pgxpool.Pool, signer *jwtw.Signer) *Handler {
-	return &Handler{pool: pool, signer: signer}
+	dummy, e := passhash.Hash(ulid.MustNew())
+	if e != nil {
+		panic("bcrypt unavailable")
+	}
+	return &Handler{pool: pool, signer: signer, dummy: dummy, slots: make(chan struct{}, 4)}
 }
 
-type credentials struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+func unavailable(w http.ResponseWriter) {
+	httpx.Err(w, httpx.NewError(503, "SERVICE_UNAVAILABLE", "认证服务暂不可用"))
 }
 
-type tokenResp struct {
-	UserID   string `json:"user_id"`
-	Access   string `json:"access_token"`
-	Refresh  string `json:"refresh_token"`
-	ExpireIn  int64  `json:"expire_in"` // access 有效秒数
+func paused(w http.ResponseWriter) {
+	httpx.Err(w, httpx.NewError(503, "MAIL_UNAVAILABLE", "邮件服务暂不可用"))
 }
 
-// Register POST /auth/register {email, password, nickname?}
-func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		credentials
-		Nickname string `json:"nickname"`
-	}
-	if e := httpx.Decode(r, &req); e != nil {
-		httpx.Err(w, e)
-		return
-	}
-	req.Email = strings.TrimSpace(strings.ToLower(req.Email))
-	if !strings.Contains(req.Email, "@") || len(req.Email) < 5 {
-		httpx.Err(w, httpx.BadRequest("EMAIL_INVALID", "邮箱格式不合法"))
-		return
-	}
-	if len(req.Password) < 8 {
-		httpx.Err(w, httpx.BadRequest("PASSWORD_TOO_SHORT", "密码至少 8 位"))
-		return
-	}
+func invalid(w http.ResponseWriter) {
+	httpx.Err(w, httpx.BadRequest("CODE_INVALID_OR_EXPIRED", "验证码无效或已过期"))
+}
 
-	hash, err := passhash.Hash(req.Password)
-	if err != nil {
-		httpx.Err(w, httpx.Internal("密码哈希失败"))
-		return
-	}
-	id := ulid.MustNew()
-	_, err = h.pool.Exec(r.Context(),
-		`INSERT INTO "user" (id, email, password_hash, nickname) VALUES ($1, $2, $3, $4)`,
-		id, req.Email, hash, req.Nickname)
-	if err != nil {
-		if strings.Contains(err.Error(), "duplicate key") {
-			httpx.Err(w, httpx.Conflict("EMAIL_TAKEN", "该邮箱已注册"))
-			return
+func deny(w http.ResponseWriter) { httpx.Err(w, httpx.Unauthorized("凭据无效")) }
+func norm(v string) string       { return strings.TrimSpace(strings.ToLower(v)) }
+func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
+	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	data, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
+	data = bytes.TrimSpace(data)
+	if ct == "application/json" && e == nil && utf8.Valid(data) && len(data) > 0 && data[0] == '{' {
+		d := json.NewDecoder(bytes.NewReader(data))
+		d.DisallowUnknownFields()
+		if d.Decode(dst) == nil && validObject(data) {
+			return true
 		}
-		httpx.Err(w, httpx.Internal("注册失败: "+err.Error()))
-		return
 	}
-	h.writeTokens(w, http.StatusCreated, id)
+	httpx.Err(w, httpx.BadRequest("BAD_REQUEST", "请求格式无效"))
+	return false
 }
 
-// Login POST /auth/login {email, password}
+// All auth payload fields are strings. Reject duplicate and case-aliased keys.
+func validObject(data []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(data))
+	if _, e := d.Token(); e != nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		k, e := d.Token()
+		name, ok := k.(string)
+		if e != nil || !ok || name != strings.ToLower(name) || seen[name] {
+			return false
+		}
+		seen[name] = true
+		v, e := d.Token()
+		s, ok := v.(string)
+		if e != nil || !ok || strings.ContainsRune(s, 0) {
+			return false
+		}
+	}
+	if _, e := d.Token(); e != nil {
+		return false
+	}
+	_, e := d.Token()
+	return e == io.EOF
+}
+
+func (h *Handler) acquire(ctx context.Context) bool {
+	select {
+	case h.slots <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
-	var req credentials
-	if e := httpx.Decode(r, &req); e != nil {
-		httpx.Err(w, e)
+	var req struct{ Email, Password string }
+	if !decode(w, r, &req) {
 		return
 	}
-	req.Email = strings.TrimSpace(strings.ToLower(req.Email))
-
-	var id, hash string
-	err := h.pool.QueryRow(r.Context(),
-		`SELECT id, password_hash FROM "user" WHERE email = $1 AND deleted_at IS NULL`,
-		req.Email).Scan(&id, &hash)
-	if err != nil || !passhash.Verify(hash, req.Password) {
-		httpx.Err(w, httpx.Unauthorized("邮箱或密码不正确"))
+	email := norm(req.Email)
+	id, ok := h.reserve(w, r, quota{"login", email, []window{{900, 10}}})
+	if !ok {
 		return
 	}
-	h.writeTokens(w, http.StatusOK, id)
+	ctx := r.Context()
+	var uid, hash string
+	var ver int64
+	var verified bool
+	e := h.pool.QueryRow(ctx, `SELECT id,password_hash,auth_version,email_verified_at IS NOT NULL FROM "user" WHERE email=$1 AND deleted_at IS NULL`, email).Scan(&uid, &hash, &ver, &verified)
+	if e == pgx.ErrNoRows {
+		hash = h.dummy
+	} else if e != nil {
+		unavailable(w)
+		return
+	}
+	if !h.acquire(ctx) {
+		return
+	}
+	valid := passhash.Verify(hash, req.Password)
+	<-h.slots
+	if !valid || uid == "" {
+		deny(w)
+		return
+	}
+	if !h.current(w, ctx, uid, ver) {
+		return
+	}
+	if _, e = h.pool.Exec(ctx, "DELETE FROM auth_rate_event WHERE id=$1", id); e != nil {
+		unavailable(w)
+		return
+	}
+	h.tokens(w, 200, uid, ver, verified)
 }
 
-func (h *Handler) writeTokens(w http.ResponseWriter, status int, userID string) {
-	access, refresh, err := h.signer.IssuePair(userID, ulid.MustNew)
-	if err != nil {
-		httpx.Err(w, httpx.Internal("签发 token 失败"))
+func (h *Handler) tokens(w http.ResponseWriter, status int, uid string, ver int64, verified bool) {
+	a, b, e := h.signer.IssuePair(uid, ulid.MustNew, ver)
+	if e != nil {
+		unavailable(w)
 		return
 	}
-	httpx.WriteJSON(w, status, tokenResp{
-		UserID: userID, Access: access, Refresh: refresh,
-		ExpireIn: int64(jwtw.AccessTTL.Seconds()),
-	})
+	httpx.WriteJSON(w, status, map[string]any{"user_id": uid, "access_token": a, "refresh_token": b, "expire_in": int64(jwtw.AccessTTL.Seconds()), "email_verified": verified})
 }
 
-// Refresh POST /auth/refresh {refresh_token} → 换发新 access
+func (h *Handler) current(w http.ResponseWriter, ctx context.Context, id string, v int64) bool {
+	var ok bool
+	if e := h.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM "user" WHERE id=$1 AND auth_version=$2 AND deleted_at IS NULL)`, id, v).Scan(&ok); e != nil {
+		unavailable(w)
+		return false
+	}
+	if !ok {
+		deny(w)
+	}
+	return ok
+}
+
 func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Refresh string `json:"refresh_token"`
 	}
-	if e := httpx.Decode(r, &req); e != nil {
-		httpx.Err(w, e)
+	if !decode(w, r, &req) {
 		return
 	}
-	claims, err := h.signer.Parse(req.Refresh)
-	if err != nil || claims.Type != jwtw.TypeRefresh {
-		httpx.Err(w, httpx.Unauthorized("refresh token 无效或已过期"))
+	c, e := h.signer.Parse(req.Refresh)
+	if e != nil || c.Type != jwtw.TypeRefresh {
+		deny(w)
 		return
 	}
-	access, _, err := h.signer.IssuePair(claims.UserID, ulid.MustNew)
-	if err != nil {
-		httpx.Err(w, httpx.Internal("签发 token 失败"))
+	if !h.current(w, r.Context(), c.UserID, *c.Version) {
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"access_token": access})
+	access, e := h.signer.Issue(c.UserID, jwtw.TypeAccess, ulid.MustNew(), jwtw.AccessTTL, *c.Version)
+	if e != nil {
+		unavailable(w)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]string{"access_token": access})
 }
-
-// ---- 鉴权中间件 ----
 
 type ctxKey struct{}
 
-// Middleware 校验 Authorization: Bearer <access>，注入 user_id。
 func (h *Handler) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authz := r.Header.Get("Authorization")
-		token, ok := strings.CutPrefix(authz, "Bearer ")
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok {
-			httpx.Err(w, httpx.Unauthorized("缺少 Bearer token"))
+			deny(w)
 			return
 		}
-		claims, err := h.signer.Parse(token)
-		if err != nil {
-			httpx.Err(w, httpx.Unauthorized("token 无效或已过期"))
+		c, e := h.signer.Parse(token)
+		if e != nil || c.Type != jwtw.TypeAccess {
+			deny(w)
 			return
 		}
-		if claims.Type != jwtw.TypeAccess {
-			httpx.Err(w, httpx.Unauthorized("需要 access token"))
+		if !h.current(w, r.Context(), c.UserID, *c.Version) {
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, claims.UserID)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)))
 	})
 }
 
-// FromContext 取出中间件注入的 user_id。
 func FromContext(ctx context.Context) string {
-	id, _ := ctx.Value(ctxKey{}).(string)
-	return id
+	if c, ok := ctx.Value(ctxKey{}).(*jwtw.Claims); ok {
+		return c.UserID
+	}
+	return ""
+}
+
+func (h *Handler) Capabilities(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteJSON(w, 200, map[string]bool{"register": h.enabled("register"), "reset": h.enabled("reset"), "verify_existing": h.enabled("verify_existing"), "send": h.cfg.Mailer != nil})
 }

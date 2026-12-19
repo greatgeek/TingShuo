@@ -61,6 +61,8 @@ func main() {
 }
 
 func run() error {
+	// 邮件和限流密钥只接受启动进程注入，禁止从项目配置文件回退。
+	secrets := auth.ProcessSecrets()
 	_ = envcfg.Load(".env.dev", ".env")
 
 	dsn, err := envcfg.MustGet("DATABASE_URL")
@@ -68,6 +70,10 @@ func run() error {
 		return err
 	}
 	jwtSecret, err := envcfg.MustGet("JWT_SECRET")
+	if err != nil {
+		return err
+	}
+	cfg, err := auth.FromEnv(jwtSecret, secrets)
 	if err != nil {
 		return err
 	}
@@ -85,6 +91,20 @@ func run() error {
 	}
 	defer pool.Close()
 
+	signer := jwtw.New(jwtSecret)
+	var applied time.Time
+	if err := pool.QueryRow(ctx, "SELECT applied_at FROM schema_migrations WHERE version=46").Scan(&applied); err != nil {
+		return fmt.Errorf("email authentication requires migration 46")
+	}
+	signer.LegacyUntil = applied.Add(jwtw.RefreshTTL)
+	if cutoff := os.Getenv("AUTH_LEGACY_JWT_UNTIL"); cutoff != "" {
+		until, err := time.Parse(time.RFC3339, cutoff)
+		if err != nil || until.After(signer.LegacyUntil) {
+			return fmt.Errorf("invalid legacy JWT cutoff")
+		}
+		signer.LegacyUntil = until
+	}
+
 	// 上次进程残留的 running/pending 生成任务置 failed（上游连接随进程死亡不可恢复）
 	if err := generate.CleanupStale(ctx, pool); err != nil {
 		return err
@@ -101,8 +121,8 @@ func run() error {
 	azureTTS := ttsclient.New(azureKey, azureRegion)
 	speechH := speech.NewHandler(azureKey, azureRegion)
 
-	signer := jwtw.New(jwtSecret)
 	authH := auth.NewHandler(pool, signer)
+	authH.Start(ctx, cfg)
 	userH := user.NewHandler(pool)
 	lessonH := lesson.NewHandler(pool)
 	reviewH := review.NewHandler(pool)
@@ -149,10 +169,12 @@ func run() error {
 		})
 		// 公开端点：认证类单独更严限流（防暴力破解）
 		api.Group(func(pub chi.Router) {
-			pub.Use(httpx.Limit(httpx.NewLimiter(10, 15), httpx.ClientIP))
+			pub.Get("/auth/capabilities", authH.Capabilities)
+			pub.Post("/auth/email/send-code", authH.SendCode)
+			pub.Post("/auth/password/reset", authH.Reset)
 			pub.Post("/auth/register", authH.Register)
-			pub.Post("/auth/login", authH.Login)
-			pub.Post("/auth/refresh", authH.Refresh)
+			pub.With(httpx.Limit(httpx.NewLimiter(10, 15), httpx.ClientIP)).Post("/auth/login", authH.Login)
+			pub.With(httpx.Limit(httpx.NewLimiter(30, 30), httpx.ClientIP)).Post("/auth/refresh", authH.Refresh)
 		})
 
 		// 播客音频流：浏览器 <audio> 直连（携 Play 换的短时效票据），带不了 Authorization 头，
@@ -166,6 +188,8 @@ func run() error {
 		api.Group(func(sec chi.Router) {
 			sec.Use(authH.Middleware)
 			sec.Get("/me", userH.Me)
+			sec.Post("/me/email/send-code", authH.SendOwn)
+			sec.Post("/me/email/verify", authH.Verify)
 			sec.Put("/me", userH.Update)
 
 			dictH := dict.NewHandler(pool, azureTTS, store)

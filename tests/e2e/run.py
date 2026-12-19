@@ -1,5 +1,6 @@
 """Run from any directory. No DSN or application secrets are accepted."""
 import argparse
+import re
 import json
 import os
 import secrets
@@ -17,6 +18,7 @@ from pathlib import Path
 from urllib.request import build_opener, ProxyHandler
 
 from playwright.sync_api import sync_playwright
+from inbox import Inbox
 from upstream import TONE, Upstream
 from scenarios import Flows, PASSWORD, WORDS, seed_notebook
 
@@ -58,7 +60,7 @@ def database(tmp, artifacts):
     ctl = ["pg_ctl", "-D", data, "-w"]
     try:
         pg(*ctl, "-l", artifacts / "postgres.log", "-o",
-           f"-h 127.0.0.1 -p {port} -F -c unix_socket_directories=", "start")
+           f"-h 127.0.0.1 -p {port} -F -c unix_socket_directories= -c log_min_error_statement=panic -c log_error_verbosity=terse", "start")
         pg("createdb", "audit_test")
 
         def sql(statement):
@@ -75,12 +77,13 @@ def database(tmp, artifacts):
 
 def checks(dsn):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
-        ("PG", "DATABASE_", "LLM_", "AZURE_", "S3_", "DOUBAO_", "NADE_"))}
+        ("PG", "MAIL_", "SMTP_", "OTP_", "AUTH_", "DATABASE_", "LLM_", "AZURE_", "S3_", "DOUBAO_", "NADE_"))}
     env["TINGSHUO_TEST_DB"] = dsn
     result = subprocess.run(["go", "test", "-count=1", "-json", "./..."], cwd=BACKEND,
                             stdout=subprocess.PIPE, encoding="utf-8", env=env)
     module = "github.com/greatgeek/TingShuo/backend/cmd/"
     required = {(module + "server", "TestLocalPostgres"), (module + "migrate", "TestAtomicRegistration")}
+    required.add(("github.com/greatgeek/TingShuo/backend/internal/auth", "TestEmailPostgres"))
     passed = 0
     for line in result.stdout.splitlines():
         event = json.loads(line)
@@ -128,9 +131,9 @@ def server(tmp, artifacts, dsn, sql, manual=False):
     with (artifacts / "migrate.log").open("w") as log:
         for cmd in ["up", "check"]:
             subprocess.run([migrate, cmd], cwd=work, env=env, check=True, stdout=log, stderr=log)
-    if sql("SELECT version FROM schema_migrations ORDER BY version").split() != list(map(str, range(1, 45))):
-        raise RuntimeError("Expected migrations 1..44")
-    print("Migrations 1..44 verified", flush=True)
+    if sql("SELECT version FROM schema_migrations ORDER BY version").split() != list(map(str, range(1, 47))):
+        raise RuntimeError("Expected migrations 1..46")
+    print("Migrations 1..46 verified", flush=True)
     sql("""
         INSERT INTO recitation_lesson(id, lesson_no, title, audio_key, duration_ms)
             VALUES ('local', 5, '駅', 'lesson', 4000);
@@ -146,6 +149,12 @@ def server(tmp, artifacts, dsn, sql, manual=False):
         thread.start()
         stack.callback(thread.join)
         stack.callback(fixture.shutdown)
+        fixture.inbox = Inbox(work)
+        stack.callback(fixture.inbox.server_close)
+        stack.callback(fixture.inbox.shutdown)
+        env.update(APP_ENV="test", AUTH_RATE_KEY=secrets.token_hex(32), OTP_HMAC_KEY=secrets.token_hex(32),
+                   MAIL_SEND_ENABLED="true", SMTP_HOST="127.0.0.1",
+                   SMTP_PORT=str(fixture.inbox.server_address[1]), SMTP_PASSWORD=secrets.token_hex(32))
         addr = f"127.0.0.1:{free_port()}"
         env.update(LLM_BASE_URL=fixture.url, S3_ENDPOINT=fixture.url, LISTEN_ADDR=addr)
         proc = stack.enter_context(subprocess.Popen([binary], env=env, cwd=work, stdout=log, stderr=log))
@@ -167,18 +176,36 @@ def server(tmp, artifacts, dsn, sql, manual=False):
         yield base, fixture
 
 
-def manual_session(pw, base, sql):
+def manual_session(pw, base, sql, inbox):
     client = pw.request.new_context(base_url=base, fail_on_status_code=True)
     try:
         email = "manual@example.test"
-        user = client.post("/api/v1/auth/register", data=dict(email=email, password=PASSWORD)).json()
+        client.post("/api/v1/auth/email/send-code", data=dict(email=email, purpose="register"))
+        user = client.post("/api/v1/auth/register", data=dict(email=email, code=inbox.take(email), password=PASSWORD)).json()
         client.post("/api/v1/lessons", headers={"Authorization": "Bearer " + user["access_token"]},
                     data=dict(lesson_date="2026-01-01", words=WORDS))
         seed_notebook(sql, user["user_id"])
-        print(f"Manual regression: {base}   {email}   {PASSWORD}", flush=True)
+        print(f"Manual regression: {base} (local fixture in scenarios.py)", flush=True)
         input("Press Enter to stop and discard the private cluster. ")
     finally:
         client.dispose()
+
+
+def redact(value):
+    value = re.sub(r"[\w.+-]+@[\w.-]+", "[address]", value)
+    value = re.sub(r"\b\d{6}\b|eyJ[\w.-]{30,}", "[private]", value)
+    return re.sub(r"(?im)^.*(?:fill\(|textbox .*: |password\s*[:=]).*$", "[private]", value)
+
+
+class SafeReport:
+    def __init__(self, file):
+        self.file = file
+
+    def write(self, value):
+        return self.file.write(redact(value))
+
+    def flush(self):
+        self.file.flush()
 
 
 def main():
@@ -201,7 +228,7 @@ def main():
         base, fixture = stack.enter_context(server(tmp, artifacts, dsn, sql, options.manual))
         pw = stack.enter_context(sync_playwright())
         if options.manual:
-            manual_session(pw, base, sql)
+            manual_session(pw, base, sql, fixture.inbox)
             return 0
         Flows.browser = pw.chromium.launch(channel="chrome" if WINDOWS else "chromium",
                                            args=["--no-proxy-server", "--disable-background-networking"])
@@ -212,7 +239,7 @@ def main():
         if not options.cases and suite.countTestCases() < 19:
             raise RuntimeError("Missing E2E scenarios")
         with (artifacts / "results.log").open("w", encoding="utf-8") as report:
-            result = unittest.TextTestRunner(stream=report, verbosity=2).run(suite)
+            result = unittest.TextTestRunner(stream=SafeReport(report), verbosity=2).run(suite)
         print((artifacts / "results.log").read_text(encoding="utf-8"), flush=True)
         if result.skipped or not result.wasSuccessful():
             return 1

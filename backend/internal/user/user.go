@@ -4,6 +4,7 @@ package user
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/greatgeek/TingShuo/backend/internal/auth"
 	"github.com/greatgeek/TingShuo/backend/internal/httpx"
@@ -15,6 +16,8 @@ type Handler struct{ pool *pgxpool.Pool }
 func NewHandler(pool *pgxpool.Pool) *Handler { return &Handler{pool: pool} }
 
 type profile struct {
+	Verified       bool            `json:"email_verified"`
+	VerifiedAt     *time.Time      `json:"email_verified_at"`
 	ID             string          `json:"id"`
 	Email          string          `json:"email"`
 	Nickname       *string         `json:"nickname"`
@@ -29,10 +32,10 @@ type profile struct {
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	var p profile
 	err := h.pool.QueryRow(r.Context(), `
-		SELECT id, email, nickname, target_language, level, scene_prefs, style_prefs, tts_auto_gen
+		SELECT email_verified_at IS NOT NULL,email_verified_at,id, email, nickname, target_language, level, scene_prefs, style_prefs, tts_auto_gen
 		FROM "user" WHERE id = $1 AND deleted_at IS NULL`,
 		auth.FromContext(r.Context())).Scan(
-		&p.ID, &p.Email, &p.Nickname, &p.TargetLanguage, &p.Level, &p.ScenePrefs, &p.StylePrefs, &p.TTSAutoGen)
+		&p.Verified, &p.VerifiedAt, &p.ID, &p.Email, &p.Nickname, &p.TargetLanguage, &p.Level, &p.ScenePrefs, &p.StylePrefs, &p.TTSAutoGen)
 	if err != nil {
 		httpx.Err(w, httpx.NotFound("用户不存在"))
 		return

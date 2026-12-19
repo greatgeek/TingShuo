@@ -52,25 +52,62 @@
         <h1>工具再强大<br>也无法替代你的努力</h1>
         <p>逐句精听 · 振假名 · 生词本 · 间隔复习</p>
       </div>
-      <div class="card login-card">
-        <h2>登录 / 注册</h2>
-        <p class="hint">邮箱 + 密码。新邮箱自动注册，老邮箱直接登录。</p>
-        <div class="field">
+      <form class="card login-card" id="auth-form" novalidate aria-labelledby="auth-title">
+        <h2 id="auth-title">登录</h2>
+        <p class="hint" id="auth-status" role="status"></p>
+        <div class="field" id="auth-address">
           <label class="field-label" for="login-email">邮箱</label>
-          <input id="login-email" placeholder="you@example.com" autocomplete="username">
+          <input id="login-email" type="email" placeholder="you@example.com" autocomplete="username" aria-describedby="login-err">
         </div>
-        <div class="field">
-          <label class="field-label" for="login-pass">密码</label>
-          <input id="login-pass" type="password" placeholder="至少 8 位" autocomplete="current-password">
+        <button type="button" class="auth-link" id="auth-edit" hidden>修改邮箱</button>
+        <div class="field" id="auth-otp" hidden>
+          <label class="field-label" for="auth-code">6 位验证码</label>
+          <input id="auth-code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="login-err" disabled>
         </div>
-        <button class="btn accent" id="login-btn">进入</button>
-        <div class="err" id="login-err"></div>
-      </div>
+        <button type="button" class="btn accent" id="auth-send" hidden>发送验证码</button>
+        <button type="button" class="auth-link" id="auth-have-code" hidden>已有验证码？继续</button>
+        <div class="field" id="auth-secret">
+          <div class="auth-row">
+            <label class="field-label" id="auth-pass-label" for="login-pass">密码</label>
+            <button type="button" class="auth-link" id="auth-show" aria-pressed="false">显示密码</button>
+          </div>
+          <input id="login-pass" type="password" autocomplete="current-password" aria-describedby="auth-policy login-err">
+          <p class="hint" id="auth-policy" hidden>至少 15 个字符，中文通常最多 24 字。<span id="auth-bytes"></span></p>
+        </div>
+        <div class="field" id="auth-repeat" hidden>
+          <label class="field-label" for="auth-confirm-pass">再次输入新密码</label>
+          <input id="auth-confirm-pass" type="password" autocomplete="new-password" aria-describedby="login-err" disabled>
+        </div>
+        <div class="err" id="login-err" role="alert"></div>
+        <button type="submit" class="btn accent" id="login-btn">登录</button>
+        <div class="auth-row">
+          <button type="button" class="auth-link" id="auth-register">还没有账号？注册</button>
+          <button type="button" class="auth-link" id="auth-back" hidden>已有账号？去登录</button>
+          <button type="button" class="auth-link" id="auth-forgot">忘记密码？</button>
+        </div>
+      </form>
     </div>
   </section>
 
   <!-- 首页/状态 -->
   <section class="screen" id="sc-home">
+    <div class="card" id="email-reminder" hidden>
+      <p id="verify-status" role="status"></p>
+      <div class="auth-row">
+        <button class="auth-link" id="verify-open">验证邮箱</button>
+        <button class="auth-link" id="verify-later">稍后再说</button>
+      </div>
+      <form id="verify-form" hidden novalidate>
+        <p class="hint">请确认能收到该邮箱的邮件。地址有误请保留登录，联系 tingshuosite@163.com。</p>
+        <button type="button" class="auth-link" id="verify-send">发送验证码</button>
+        <label class="field-label" for="verify-code">6 位验证码</label>
+        <input id="verify-code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="verify-err">
+        <label class="field-label" for="verify-pass">当前密码</label>
+        <input id="verify-pass" type="password" autocomplete="current-password" aria-describedby="verify-err">
+        <div class="err" id="verify-err" role="alert"></div>
+        <button type="submit" class="btn accent" id="verify-submit">确认验证</button>
+      </form>
+    </div>
     <div class="card" id="gen-status-card" style="display:none">
       <h2>生成任务</h2>
       <p class="hint" id="gen-status-text"></p>
