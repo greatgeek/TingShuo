@@ -172,6 +172,26 @@ func TestLesson9Bundle(t *testing.T) {
 	checkLessonBundle(t, 9, 32, expected)
 }
 
+func TestLesson10Bundle(t *testing.T) {
+	expected := expectedSurfaces(t, 83,
+		"約束 多い 全然 平日 昼間 ばらばら 羨ましい 遅く あら 大変 まあ なんとか 今度 ぜひ 一緒に 昼 以降 オッケー 時/じ 半 映画館 喫茶店 おしゃれ",                       // 会话用单词
+		"子供 時/とき 豊か 家賃 主人公 背 魅力的 問題 複雑 かっこいい 授業 歌手 ライブツアー けっこう どんな 飲み物 ミルクティー コーラ 分 運動 彼女 料理 満点 早い",              // 语法解释用单词
+		"先週 商店街 にぎやか 安い 暗い 狭い 色 仕事 アプリ デザイン 午後 会議 午前 夕方 食事 スカイツリー 旅行",                                            // 习题用单词
+		"0時 4時 9時 11時 何時 10分 30分 3時半 何分 今日 お茶はどうですか 一緒にお茶をしましょうか そうしましょう ちょっと…… 今度はぜひ一緒に よかったですね まあ、なんとか うん ううん", // 表达扩展用单词
+	)
+	checkLessonBundle(t, 10, 28, expected)
+}
+
+func TestLesson11Bundle(t *testing.T) {
+	expected := expectedSurfaces(t, 89,
+		"電気屋 ほしい 得 性能 白い 重さ どれくらい キロ ちょっと 重い いかが 同じ 大きさ 点 くらい もっと 軽い マック 最新モデル いちばん ウィンドウズ ずっと 値段 少し メモリー ストレージ",                                                         // 会话用单词
+		"町 ほら 小学校 記念写真 文法 さっき スーツケース 地下鉄 ない 車 もの お金 失礼 名前 メートル 中華料理 広い 長さ 大切 何番 ほど より ほう",                                                                                // 语法解释用单词
+		"忙しい 週末 少ない 社会人 静か 外 環境 暇 バス 本棚 丈夫 春 フライパン 深さ センチ グレー 質 ソニー カメラ 小さい モニター バッテリー 容量",                                                                               // 习题用单词
+		"重さはどれくらいですか 高さは何メートルですか 何メートル では こちら もっと安いパソコンはありませんか はい、こちらです では、こちらはいかがですか 来週はどうですか 来週はいかがですか こちらはどうでしょうか でしょうか 電話番号は何番ですか 電話番号は何番でしょうか だれですか どちら様 どちら様でしょうか", // 表达扩展用单词
+	)
+	checkLessonBundle(t, 11, 30, expected)
+}
+
 func TestLesson16Bundle(t *testing.T) {
 	expected := map[string]string{
 		"サークル": "サークル", "ウェブサイト": "ウェブサイト", "申し込み": "もうしこみ", "当選": "とうせん", "花見": "はなみ", "仲間": "なかま",
@@ -248,7 +268,7 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 			t.Fatalf("missing asset %s", name)
 		}
 	}
-	if m.Version != 1 || len(eps) != 165 || len(eps) != len(m.Episodes) {
+	if m.Version != 1 || len(eps) != 223 || len(eps) != len(m.Episodes) {
 		t.Fatalf("unexpected manifest: version %d, %d episodes", m.Version, len(m.Episodes))
 	}
 	rawCounts, err := os.ReadFile(filepath.Join(root, "lessons.json"))
@@ -276,7 +296,7 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 		}
 		actual[fmt.Sprint(a.Lesson)]++
 	}
-	if totalWords != 825 || totalCues != 3300 || batchWords != 255 || batchCues != 1020 {
+	if totalWords != 1115 || totalCues != 4460 || batchWords != 255 || batchCues != 1020 {
 		t.Fatalf("manifest: %d words, %d cues; lessons 6+7: %d words, %d cues", totalWords, totalCues, batchWords, batchCues)
 	}
 	if !maps.Equal(counts, actual) || actual[fmt.Sprint(lesson)] != count {
@@ -309,10 +329,19 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 			}
 			seen[w.Surface], keys[w.Key] = true, true
 			if w.Role == "new" {
-				if reading, ok := expected[w.Surface]; !ok || (reading != "" && reading != w.Reading) || w.Source != fmt.Sprintf("第%d课", lesson) {
+				name := w.Surface
+				// 第10课的「時」有两条词库记录，分别按读音核对。
+				if lesson == 10 && w.Surface == "時" {
+					wantKey := map[string]string{"じ": "l10-ep07-hour-ji", "とき": "l10-ep09-time-toki"}[w.Reading]
+					if w.Key != wantKey {
+						t.Fatalf("%s: unexpected key for 時 (%s): %s", a.ID, w.Reading, w.Key)
+					}
+					name += "/" + w.Reading
+				}
+				if reading, ok := expected[name]; !ok || (reading != "" && reading != w.Reading) || w.Source != fmt.Sprintf("第%d课", lesson) {
 					t.Fatalf("%s: duplicate or invalid new word %s (%s)", a.ID, w.Surface, w.Reading)
 				}
-				delete(expected, w.Surface)
+				delete(expected, name)
 			}
 
 			roles[w.Role]++
@@ -331,7 +360,8 @@ func checkLessonBundle(t *testing.T, lesson, count int, expected map[string]stri
 			wantNew = 5
 		case lesson == 6 && a.Number == 23, lesson == 8 && a.Number == 31:
 			wantNew = 1
-		case lesson == 7 && a.Number == 28, lesson == 9 && a.Number == 32, lesson == 16 && a.Number == 23:
+		case lesson == 7 && a.Number == 28, lesson == 9 && a.Number == 32,
+			lesson == 10 && a.Number == 28, lesson == 11 && a.Number == 30, lesson == 16 && a.Number == 23:
 			wantNew = 2
 		}
 		if roles["new"] != wantNew || roles["review"] != 5-wantNew || len(a.Cues) != 20 {
