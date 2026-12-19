@@ -48,6 +48,7 @@ window.VocabAnim = (() => {
     } catch { if (seq === homeRequest) home.hidden = true; }
   }
   const episode = id => data.episodes.find(a => a.id === id);
+  const nextEpisode = () => data.episodes[data.episodes.indexOf(ep)+1];
   async function load(el, p = {}) {
     const seq = ++revision;
     if (el === root) { release(); mode = p.mode || 'story'; cross = !!p.cross; ep = null; }
@@ -130,7 +131,7 @@ window.VocabAnim = (() => {
     clearTimeout(timer);
     closeSheet();
     audioCoordinator.stop();
-    progress();
+    if (!video?.ended) progress(); // onended 已提交本集的完成进度
     dispose(video);
     video = run = cue = null;
   }
@@ -234,13 +235,16 @@ window.VocabAnim = (() => {
     video.onpause = () => {if (!video.ended) progress();};
     video.onended = () => {
       progress(true);
+      const next = nextEpisode();
       $('va-end').innerHTML = `<div class="va-box"><b>看完啦 · 试着说出这 ${ep.words.length} 个词</b>
-        <div class="va-actions">${btn('test','看画面，试着说','va-main')}${btn('again','重看一遍')}</div>${btn('list','跳过，返回剧集','va-link')}</div>`;
+        <div class="va-actions">${next ? btn('next','播放下一集','va-main') : ''}
+          ${btn('test','看画面，试着说',next ? '' : 'va-main')}${btn('again','重看一遍')}</div>${btn('list','跳过，返回剧集','va-link')}</div>`;
       $('va-end').scrollIntoView({block:'nearest'});
     };
   }
-  function begin(nextMode, all = false) {
+  function begin(nextMode, all = false, target = ep) {
     release();
+    ep = target;
     mode = nextMode;
     cross = all;
     root.innerHTML = `<div class="va-line"><div id="va-heading"></div>${btn('list','剧集 ›','va-link')}</div>
@@ -332,7 +336,7 @@ window.VocabAnim = (() => {
   }
   function summary() {
     const n = run.missed.length;
-    const next = data.episodes[data.episodes.indexOf(ep)+1];
+    const next = nextEpisode();
     const test = mode === 'test';
     heading(ep);
     $('va-body').innerHTML = `<div class="va-box va-summary"><small>首次作答 · 共 ${run.count} 个词</small>
@@ -361,6 +365,12 @@ window.VocabAnim = (() => {
     switch (action) {
       case 'list': return go('vocab-anim');
       case 'open': return start(arg,extra);
+      case 'next': {
+        const next = nextEpisode();
+        if (!next) return;
+        begin('story', false, next);
+        return play(video);
+      }
       case 'due': return start(null,'review',true);
       case 'queue': case 'stories': tab = action==='queue'?'due':'stories'; return catalog();
       case 'story': case 'review': case 'test':

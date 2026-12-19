@@ -9,7 +9,7 @@
 .va button,.va-lesson { border:1px solid var(--line); background:var(--surface); color:inherit; cursor:pointer;
   border-radius:13px; padding:8px 12px; min-height:44px; min-width:44px; font:600 14px/1.4 var(--sans); }
 .va button:focus-visible,.va-lesson:focus-visible { outline:3px solid #c48222; outline-offset:2px; }
-.va button:active { transform:translateY(1px); }
+.va button:active:not(.va-play) { transform:translateY(1px); }
 .va button:disabled { opacity:.65; cursor:default; }
 .va .va-link { background:none; color:var(--va-teal); border:0; padding:0 4px; }
 .va .va-main,.va .va-said { background:var(--va-teal); border-color:transparent; color:white; }
